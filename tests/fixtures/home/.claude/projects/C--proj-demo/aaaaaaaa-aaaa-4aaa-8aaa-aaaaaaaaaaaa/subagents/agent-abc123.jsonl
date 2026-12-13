@@ -1,0 +1,1 @@
+{"type":"assistant","uuid":"sub1","sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","agentId":"abc123","isSidechain":true,"parentUuid":"a1","message":{"id":"sub-msg","role":"assistant","content":"synthetic subagent response"}}

@@ -1,0 +1,335 @@
+use crate::{
+    codex::{mentions_limit, usage_tokens},
+    model::{Provider, Session, TaskState, Tokens, TurnState},
+    store,
+};
+use serde_json::Value;
+use std::{collections::HashMap, fs, path::Path, time::SystemTime};
+
+#[derive(Debug, Clone, Default)]
+pub struct StarterInfo {
+    pub roles: Vec<RoleEntry>,
+    pub tasks: Vec<TaskEntry>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RoleEntry {
+    pub role: String,
+    pub name: String,
+    pub model: String,
+    pub effort: String,
+    pub session_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct TaskEntry {
+    pub task_id: String,
+    pub area: String,
+    pub model: String,
+    pub effort: String,
+    pub workdir: String,
+    pub thread_id: Option<String>,
+    pub task_state: Option<TaskState>,
+    pub last_line_turn: TurnState,
+    pub tokens: Tokens,
+    pub events_grew: bool,
+    pub events_modified: Option<SystemTime>,
+    pub events_end_nonterminal: bool,
+}
+
+#[derive(Debug, Default)]
+struct EventAccumulator {
+    thread_id: Option<String>,
+    turn: TurnState,
+    tokens: Tokens,
+    ends_nonterminal: bool,
+}
+
+impl EventAccumulator {
+    fn feed(&mut self, line: &str) {
+        self.ends_nonterminal = false;
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
+        let Some(event) = value["type"].as_str() else {
+            return;
+        };
+        self.ends_nonterminal = !matches!(event, "turn.completed" | "turn.failed");
+        match event {
+            "thread.started" => {
+                if self.thread_id.is_none() {
+                    self.thread_id = value
+                        .get("thread_id")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned);
+                }
+            }
+            "turn.started" => self.turn = TurnState::InProgress,
+            "turn.completed" | "turn.failed" => {
+                self.turn = if event == "turn.completed" {
+                    TurnState::Done
+                } else {
+                    TurnState::Failed {
+                        rate_limited: mentions_limit(&value),
+                    }
+                };
+                let usage = usage_tokens(&value["usage"]);
+                if usage.has_counts() {
+                    self.tokens = usage;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl TaskEntry {
+    pub fn session(&self) -> Session {
+        Session {
+            provider: Provider::Codex,
+            id: self
+                .thread_id
+                .clone()
+                .unwrap_or_else(|| self.task_id.clone()),
+            name: None,
+            role: nonempty(&self.area),
+            model: nonempty(&self.model),
+            effort: nonempty(&self.effort),
+            cwd: nonempty(&self.workdir),
+            git_branch: None,
+            parent_id: None,
+            task_id: Some(self.task_id.clone()),
+            start: None,
+            last_activity: self.events_modified,
+            tokens: self.tokens.clone(),
+            proc_state: crate::model::ProcState::Unknown,
+            turn_state: self.last_line_turn,
+            task_state: self.task_state,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct StarterReader {
+    events: HashMap<String, TaskEvents>,
+}
+
+#[derive(Default)]
+struct TaskEvents {
+    accumulator: EventAccumulator,
+    offset: u64,
+    length: Option<u64>,
+    created: Option<SystemTime>,
+}
+
+impl StarterReader {
+    pub fn read(&mut self, project_root: &Path) -> StarterInfo {
+        let runtime = project_root.join(".runtime");
+        if !store::entry_metadata(&runtime).is_some_and(|metadata| metadata.is_dir()) {
+            self.events.clear();
+            return StarterInfo::default();
+        }
+
+        let roles_path = runtime.join("sessions.json");
+        let roles = store::file_metadata(&runtime, &roles_path)
+            .and_then(|_| fs::read(roles_path).ok())
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .and_then(|value| value.get("sessions").and_then(Value::as_array).cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|item| {
+                Some(RoleEntry {
+                    role: string_field(item, "role")?,
+                    name: string_field(item, "name")?,
+                    model: string_field(item, "model")?,
+                    effort: string_field(item, "effort")?,
+                    session_id: item.get("id").and_then(Value::as_str).map(str::to_owned),
+                })
+            })
+            .collect();
+
+        let workers_path = runtime.join("workers.md");
+        let mut workers = store::file_metadata(&runtime, &workers_path)
+            .and_then(|_| fs::read_to_string(workers_path).ok())
+            .map(|contents| parse_workers(&contents))
+            .unwrap_or_default();
+        let tasks_root = runtime.join("tasks");
+        let entries = store::entry_metadata(&tasks_root)
+            .filter(|metadata| metadata.is_dir())
+            .and_then(|_| fs::read_dir(&tasks_root).ok());
+        let mut tasks = Vec::new();
+        let mut previous = std::mem::take(&mut self.events);
+        for entry in entries.into_iter().flatten().flatten() {
+            let task_dir = entry.path();
+            let task_id = entry.file_name().to_string_lossy().into_owned();
+            if !task_id.starts_with("TASK-")
+                || !store::entry_metadata(&task_dir).is_some_and(|metadata| metadata.is_dir())
+            {
+                continue;
+            }
+            let mut task = workers.remove(&task_id).unwrap_or_else(|| TaskEntry {
+                task_id: task_id.clone(),
+                ..TaskEntry::default()
+            });
+            let report_path = task_dir.join("report.md");
+            task.task_state = store::file_metadata(&runtime, &report_path)
+                .and_then(|_| fs::read_to_string(report_path).ok())
+                .and_then(|report| crate::model::parse_task_status(&report));
+            let events_path = task_dir.join("events.jsonl");
+            if let Some(metadata) = store::file_metadata(&runtime, &events_path) {
+                let mut events = previous.remove(&task_id).unwrap_or_default();
+                let length = metadata.len();
+                let created = metadata.created().ok();
+                if events.created != created || events.length.is_some_and(|old| length < old) {
+                    events = TaskEvents {
+                        created,
+                        ..TaskEvents::default()
+                    };
+                }
+                if events.length != Some(length)
+                    && store::tail_lines(&events_path, &mut events.offset, |line| {
+                        events.accumulator.feed(line);
+                        true
+                    })
+                    .is_ok()
+                {
+                    task.events_grew = events.length.is_some_and(|old| length > old);
+                    events.length = Some(length);
+                }
+                task.events_modified = metadata.modified().ok();
+                let accumulator = &events.accumulator;
+                if let Some(thread_id) = &accumulator.thread_id {
+                    task.thread_id = Some(thread_id.clone());
+                }
+                task.last_line_turn = accumulator.turn;
+                task.tokens = accumulator.tokens.clone();
+                task.events_end_nonterminal = accumulator.ends_nonterminal;
+                self.events.insert(task_id, events);
+            }
+            tasks.push(task);
+        }
+        tasks.sort_unstable_by(|a, b| a.task_id.cmp(&b.task_id));
+        StarterInfo { roles, tasks }
+    }
+}
+
+fn parse_workers(contents: &str) -> HashMap<String, TaskEntry> {
+    let mut workers = HashMap::new();
+    for line in contents.lines() {
+        let fields: Vec<_> = line
+            .trim()
+            .trim_matches('|')
+            .split('|')
+            .map(str::trim)
+            .collect();
+        let (task_id, area, model, effort, workdir, thread) = match fields.as_slice() {
+            [id, area, model, effort, workdir, thread, ..] => {
+                (*id, *area, *model, *effort, *workdir, *thread)
+            }
+            [id, area, thread, workdir] => (*id, *area, "", "", *workdir, *thread),
+            _ => continue,
+        };
+        if !task_id.starts_with("TASK-") {
+            continue;
+        }
+        let thread = thread
+            .strip_prefix("thread:")
+            .map(str::trim)
+            .unwrap_or(thread);
+        workers.insert(
+            task_id.to_owned(),
+            TaskEntry {
+                task_id: task_id.to_owned(),
+                area: area.to_owned(),
+                model: model.to_owned(),
+                effort: effort.to_owned(),
+                workdir: workdir.to_owned(),
+                thread_id: nonempty(thread).filter(|id| !id.eq_ignore_ascii_case("pending")),
+                ..TaskEntry::default()
+            },
+        );
+    }
+    workers
+}
+
+fn string_field(value: &Value, field: &str) -> Option<String> {
+    value.get(field).and_then(Value::as_str).map(str::to_owned)
+}
+
+fn nonempty(value: &str) -> Option<String> {
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn demo() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/proj/demo")
+    }
+
+    #[test]
+    fn reads_demo_runtime_metadata_and_events() {
+        let info = StarterReader::default().read(&demo());
+        assert_eq!(info.roles.len(), 4);
+        assert_eq!(info.roles[0].role, "Director");
+        assert_eq!(info.roles[0].session_id, None);
+        let one = info
+            .tasks
+            .iter()
+            .find(|task| task.task_id == "TASK-001")
+            .unwrap();
+        assert_eq!(one.task_state, Some(TaskState::Completed));
+        assert_eq!(one.last_line_turn, TurnState::Done);
+        assert_eq!(
+            one.thread_id.as_deref(),
+            Some("11111111-1111-4111-8111-111111111111")
+        );
+        assert_eq!(one.workdir, "workspace root");
+        assert_eq!(one.tokens.input, Some(12));
+        let two = info
+            .tasks
+            .iter()
+            .find(|task| task.task_id == "TASK-002")
+            .unwrap();
+        assert_eq!(two.task_state, Some(TaskState::Partial));
+        assert_eq!(two.last_line_turn, TurnState::Failed { rate_limited: true });
+        let three = info
+            .tasks
+            .iter()
+            .find(|task| task.task_id == "TASK-003")
+            .unwrap();
+        assert_eq!(three.last_line_turn, TurnState::Unknown);
+    }
+
+    #[test]
+    fn missing_runtime_is_empty_and_malformed_lines_are_ignored() {
+        assert!(
+            StarterReader::default()
+                .read(&demo().join("absent"))
+                .tasks
+                .is_empty()
+        );
+        let mut accumulator = EventAccumulator::default();
+        accumulator.feed("not json");
+        accumulator.feed(r#"{"type":"turn.started"}"#);
+        assert_eq!(accumulator.turn, TurnState::InProgress);
+    }
+
+    #[test]
+    fn worker_rows_match_task_ids_and_events_override_the_worker_thread() {
+        let info = StarterReader::default().read(&demo());
+        let [one, two, three] = info.tasks.as_slice() else {
+            panic!("expected three fixture tasks");
+        };
+        assert_eq!(one.area, "Worker A");
+        assert_eq!(two.area, "Worker B");
+        assert_eq!(two.effort, "high");
+        assert_eq!(
+            two.thread_id.as_deref(),
+            Some("22222222-2222-4222-8222-222222222222")
+        );
+        assert!(three.area.is_empty());
+    }
+}

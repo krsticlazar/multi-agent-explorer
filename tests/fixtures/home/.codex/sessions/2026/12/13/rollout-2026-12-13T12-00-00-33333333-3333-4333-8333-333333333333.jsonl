@@ -1,0 +1,4 @@
+{"timestamp":"2026-12-13T12:00:00Z","type":"session_meta","payload":{"id":"33333333-3333-4333-8333-333333333333","timestamp":"2026-12-13T12:00:00Z","cwd":"C:\\proj\\demo","originator":"codex_exec","source":"exec"}}
+{"timestamp":"2026-12-13T12:00:00Z","type":"turn_context","payload":{"model":"synthetic-model","effort":"medium","cwd":"C:\\proj\\demo"}}
+{"timestamp":"2026-12-13T12:00:00Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn-synthetic"}}
+{"timestamp":"2026-12-13T12:00:00Z","type":"event_msg","payload":{"type":"turn_aborted","turn_id":"turn-synthetic"}}

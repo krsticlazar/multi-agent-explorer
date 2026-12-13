@@ -1,0 +1,2 @@
+{"type":"user","uuid":"u2","sessionId":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","cwd":"C:\\proj\\demo","message":{"role":"user","content":"synthetic prompt"}}
+{"type":"assistant","uuid":"a4","sessionId":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","message":{"id":"msg-pending","role":"assistant","content":[{"type":"tool_use","id":"tool-synthetic","name":"synthetic_tool","input":{}}]}}
