@@ -139,7 +139,7 @@ src/ui/{mod,theme,explorer,overview,tree}.rs
 
 ## Decisions
 - 2026-12-13: Plan approved. Unsigned exe is fine (Windows "Run anyway"). The owner will keep MAX updated as Claude/Codex formats change.
-- No commits until the owner confirms Git; Phase 1 runs in the main checkout without worktrees (spikes work in %TEMP%).
+- 2026-12-13: Owner wants frequent commits and pushes (owner identity, no AI trailers). Repo github.com/krsticlazar/multi-agent-explorer created PRIVATE; making it public waits for the owner. From now on parallel code tasks use worktrees.
 
 ## Task status
 | Step | Task | Status |
@@ -158,4 +158,5 @@ src/ui/{mod,theme,explorer,overview,tree}.rs
 | 2.8 | TASK-014 | review done; fixes in TASK-013 |
 | 2.8 fixes | TASK-013 | done (47 tests) |
 | 3.1+3.4 | TASK-015 | done (UTC time for now) |
-| 3.2+3.3 | TASK-016 | built; row click to details NOT verified (synthetic clicks ignored); lead fixed flaky rollout cache test |
+| 3.2+3.3 | TASK-016 | built; row click verified in TASK-017; lead fixed flaky rollout cache test |
+| 3.5 (GUI) | TASK-017 | done: 5/6 pass via computer use; Clear filters hidden when results exist; Copy command clipped |
