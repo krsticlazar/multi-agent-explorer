@@ -163,3 +163,5 @@ src/ui/{mod,theme,explorer,overview,tree}.rs
 | 3.5 (GUI) | TASK-017 | done: 5/6 pass via computer use; Clear filters hidden when results exist; Copy command clipped |
 | 3.5 polish | TASK-018 | done (finished by Sonnet subagent; 53 tests) |
 | 6.1+6.2 | TASK-019 | merged; first CI run = startup_failure (likely private-repo Actions billing); owner to decide public vs billing |
+| 3.6 | TASK-020 | review PASS, 0 blocking; nits 1,3,4,5,7 queued after Phase 4 merge |
+| 4.1+4.2 | TASK-021 | done (Sonnet; 58 tests; screenshots checked) |
