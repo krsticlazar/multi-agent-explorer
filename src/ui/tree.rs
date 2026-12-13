@@ -43,9 +43,11 @@ fn build_tree(sessions: &[Session]) -> Tree {
         .enumerate()
         .map(|(i, s)| {
             let known = s.parent_id.as_deref().and_then(|id| find(s.provider, id));
-            let starter = (s.provider == Provider::Codex && s.task_id.is_some())
-                .then_some(orchestrator)
-                .flatten();
+            // A recorded parent that is out of view makes a root, never an Orchestrator child.
+            let starter =
+                (s.provider == Provider::Codex && s.task_id.is_some() && s.parent_id.is_none())
+                    .then_some(orchestrator)
+                    .flatten();
             known.or(starter).filter(|&p| p != i)
         })
         .collect();

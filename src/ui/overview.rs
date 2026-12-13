@@ -152,16 +152,14 @@ pub(super) fn overview(ui: &mut egui::Ui, sessions: &[Session], plan: Option<&Pl
             line(ui, "Reasoning", token_count(totals.reasoning));
 
             if let Some(plan) = plan {
-                section(ui, "Plan");
-                let percent = plan.done * 100 / plan.total;
+                // PLAN.md status tables log tasks, not every plan step, so this is shown as
+                // rows marked done rather than as plan progress or a current phase.
+                section(ui, "PLAN.md status table");
                 line(
                     ui,
-                    "Progress",
-                    format!("{} / {} done ({percent}%)", plan.done, plan.total),
+                    "Rows marked done",
+                    format!("{} / {}", plan.done, plan.total),
                 );
-                if let Some(phase) = &plan.phase {
-                    line(ui, "Current phase", phase.as_str());
-                }
             }
         });
 }

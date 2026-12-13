@@ -165,3 +165,4 @@ src/ui/{mod,theme,explorer,overview,tree}.rs
 | 6.1+6.2 | TASK-019 | merged; first CI run = startup_failure (likely private-repo Actions billing); owner to decide public vs billing |
 | 3.6 | TASK-020 | review PASS, 0 blocking; nits 1,3,4,5,7 queued after Phase 4 merge |
 | 4.1+4.2 | TASK-021 | done (Sonnet; 58 tests; screenshots checked) |
+| 4.3 | TASK-022 | review PASS; fixed misleading plan progress and out-of-view parent edge |
