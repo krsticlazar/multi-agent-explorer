@@ -161,5 +161,5 @@ src/ui/{mod,theme,explorer,overview,tree}.rs
 | 3.1+3.4 | TASK-015 | done (UTC time for now) |
 | 3.2+3.3 | TASK-016 | built; row click verified in TASK-017; lead fixed flaky rollout cache test |
 | 3.5 (GUI) | TASK-017 | done: 5/6 pass via computer use; Clear filters hidden when results exist; Copy command clipped |
-| 3.5 polish | TASK-018 | PAUSED: Codex usage limit (resets 17:57 local); partial edits in .worktrees/TASK-018, resume the thread |
+| 3.5 polish | TASK-018 | done (finished by Sonnet subagent; 53 tests) |
 | 6.1+6.2 | TASK-019 | merged; first CI run = startup_failure (likely private-repo Actions billing); owner to decide public vs billing |
