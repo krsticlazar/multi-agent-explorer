@@ -54,7 +54,7 @@ fn main() -> eframe::Result {
         "Multi-Agent Explorer",
         eframe::NativeOptions {
             viewport: eframe::egui::ViewportBuilder::default()
-                .with_inner_size([960.0, 620.0])
+                .with_inner_size([1280.0, 800.0])
                 .with_min_inner_size([680.0, 400.0]),
             ..Default::default()
         },
@@ -62,6 +62,7 @@ fn main() -> eframe::Result {
     )
 }
 
+// Release builds on Windows have no console (windows_subsystem), so --dump prints nothing there; use a debug build.
 fn dump(folder: PathBuf) {
     fn field(value: Option<&str>) -> String {
         value.unwrap_or("-").replace(['\t', '\r', '\n'], " ")

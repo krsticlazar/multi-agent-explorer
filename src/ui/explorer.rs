@@ -17,7 +17,7 @@ use crate::{
 use super::{ScanError, status_label, theme};
 
 const NA: &str = "n/a";
-type Selection = (Provider, String);
+pub(super) type Selection = (Provider, String);
 
 #[derive(Default)]
 pub(super) struct Filters {
@@ -394,10 +394,13 @@ fn show_details(ui: &mut egui::Ui, session: &Session, utc_offset: Option<i64>) {
     {
         ui.add_space(theme::SECTION);
         let command = format!("claude --resume {id}");
-        ui.horizontal_wrapped(|ui| {
-            ui.add(Label::new(RichText::new(&command).monospace()).wrap());
-            copy_button(ui, "Copy command", &command);
-        });
+        // Only offer a shell command for ids that cannot inject anything.
+        if id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            ui.horizontal_wrapped(|ui| {
+                ui.add(Label::new(RichText::new(&command).monospace()).wrap());
+                copy_button(ui, "Copy command", &command);
+            });
+        }
     }
 }
 
@@ -453,22 +456,22 @@ fn copy_button(ui: &mut egui::Ui, label: &str, value: &str) {
     }
 }
 
-fn provider_name(provider: Provider) -> &'static str {
+pub(super) fn provider_name(provider: Provider) -> &'static str {
     match provider {
         Provider::Claude => "Claude Code",
         Provider::Codex => "Codex",
     }
 }
 
-fn is_selected(selected: Option<&Selection>, session: &Session) -> bool {
+pub(super) fn is_selected(selected: Option<&Selection>, session: &Session) -> bool {
     selected.is_some_and(|(provider, id)| *provider == session.provider && *id == session.id)
 }
 
-fn present(value: Option<&str>) -> Option<&str> {
+pub(super) fn present(value: Option<&str>) -> Option<&str> {
     value.filter(|value| !value.trim().is_empty())
 }
 
-fn display_name(session: &Session) -> Cow<'_, str> {
+pub(super) fn display_name(session: &Session) -> Cow<'_, str> {
     if let Some(name) = present(session.name.as_deref()) {
         return name.into();
     }
@@ -492,7 +495,7 @@ fn display_name(session: &Session) -> Cow<'_, str> {
     short_id.into()
 }
 
-fn token_count(value: Option<u64>) -> String {
+pub(super) fn token_count(value: Option<u64>) -> String {
     let Some(value) = value else {
         return NA.to_owned();
     };
@@ -507,7 +510,7 @@ fn token_count(value: Option<u64>) -> String {
     count
 }
 
-fn input_tokens(tokens: &Tokens) -> String {
+pub(super) fn input_tokens(tokens: &Tokens) -> String {
     let share = match (tokens.input, tokens.cached_input) {
         (Some(input), Some(cached)) if input > 0 => {
             let input = u128::from(input);

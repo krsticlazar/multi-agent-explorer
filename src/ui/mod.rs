@@ -1,5 +1,7 @@
 mod explorer;
+mod overview;
 mod theme;
+mod tree;
 
 use std::{
     fs,
@@ -25,15 +27,20 @@ enum Tab {
     Overview,
 }
 
+const REFRESH: Duration = Duration::from_secs(5);
+
 enum ScanError {
     UnreadableFolder,
     Disconnected,
 }
 
+type Refresh = (Vec<Session>, SystemTime, Option<overview::PlanProgress>);
+
 pub struct App {
     root: PathBuf,
-    refreshes: Receiver<Option<(Vec<Session>, SystemTime)>>,
+    refreshes: Receiver<Option<Refresh>>,
     sessions: Vec<Session>,
+    plan: Option<overview::PlanProgress>,
     last_refresh: Option<SystemTime>,
     utc_offset: Option<i64>,
     scan_error: Option<ScanError>,
@@ -45,11 +52,10 @@ pub struct App {
 impl App {
     pub fn new(ctx: &egui::Context, root: PathBuf) -> Self {
         theme::apply(ctx);
-        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(1280.0, 800.0)));
 
         let (scan_tx, scan_rx) = mpsc::channel();
         let (refresh_tx, refreshes) = mpsc::channel();
-        scan::run(root.clone(), scan_tx, Duration::from_secs(5));
+        scan::run(root.clone(), scan_tx, REFRESH);
 
         // The scanner publishes only a session list. Check folder readability
         // alongside each snapshot, outside the UI thread.
@@ -58,7 +64,7 @@ impl App {
             for sessions in scan_rx {
                 let refresh = fs::read_dir(&scan_root)
                     .ok()
-                    .map(|_| (sessions, SystemTime::now()));
+                    .map(|_| (sessions, SystemTime::now(), overview::read_plan(&scan_root)));
                 if refresh_tx.send(refresh).is_err() {
                     break;
                 }
@@ -69,12 +75,21 @@ impl App {
             root,
             refreshes,
             sessions: Vec::new(),
+            plan: None,
             last_refresh: None,
             utc_offset: None,
             scan_error: None,
             selected: None,
             filters: explorer::Filters::default(),
-            tab: Tab::Sessions,
+            tab: if cfg!(debug_assertions) {
+                match std::env::var("MAX_TAB").as_deref() {
+                    Ok("tree") => Tab::FamilyTree,
+                    Ok("overview") => Tab::Overview,
+                    _ => Tab::Sessions,
+                }
+            } else {
+                Tab::Sessions
+            },
         }
     }
 
@@ -170,8 +185,9 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         loop {
             match self.refreshes.try_recv() {
-                Ok(Some((sessions, time))) => {
+                Ok(Some((sessions, time, plan))) => {
                     self.sessions = sessions;
+                    self.plan = plan;
                     self.last_refresh = Some(time);
                     // shortcut: offset is read once per refresh; DST edge minutes may be off, upgrade if it matters
                     self.utc_offset = localtime::utc_offset();
@@ -201,21 +217,30 @@ impl eframe::App for App {
         Panel::top("tabs").frame(strip).show(ui, |ui| self.tabs(ui));
         Panel::bottom("footer").frame(strip).show(ui, |ui| {
             ui.label(
-                RichText::new("Local monitoring | Read-only | Refresh 5 s")
-                    .small()
-                    .weak(),
+                RichText::new(format!(
+                    "Local monitoring | Read-only | Refresh {} s",
+                    REFRESH.as_secs()
+                ))
+                .small()
+                .weak(),
             );
         });
 
         let body = egui::Frame::new()
             .fill(theme::BACKGROUND)
             .inner_margin(theme::PANEL);
-        if self.tab == Tab::Sessions {
-            let list_width = ui.available_width() * 0.45;
-            Panel::left("session_list")
-                .exact_size(list_width)
-                .frame(body)
-                .show(ui, |ui| {
+        if self.tab == Tab::Overview {
+            CentralPanel::default().frame(body).show(ui, |ui| {
+                overview::overview(ui, &self.sessions, self.plan.as_ref());
+            });
+            return;
+        }
+        let list_width = (ui.available_width() * 0.45).max(360.0);
+        Panel::left("session_list")
+            .exact_size(list_width)
+            .frame(body)
+            .show(ui, |ui| {
+                if self.tab == Tab::Sessions {
                     explorer::session_list(
                         ui,
                         &self.sessions,
@@ -225,20 +250,13 @@ impl eframe::App for App {
                         &mut self.filters,
                         self.utc_offset,
                     );
-                });
-            CentralPanel::default().frame(body).show(ui, |ui| {
-                explorer::session_details(
-                    ui,
-                    &self.sessions,
-                    self.selected.as_ref(),
-                    self.utc_offset,
-                )
+                } else {
+                    tree::family_tree(ui, &self.sessions, &mut self.selected);
+                }
             });
-        } else {
-            CentralPanel::default().frame(body).show(ui, |ui| {
-                ui.label(RichText::new("Coming in a later version").weak());
-            });
-        }
+        CentralPanel::default().frame(body).show(ui, |ui| {
+            explorer::session_details(ui, &self.sessions, self.selected.as_ref(), self.utc_offset)
+        });
     }
 }
 
