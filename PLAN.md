@@ -139,6 +139,7 @@ src/ui/{mod,theme,explorer,overview,tree}.rs
 
 ## Decisions
 - 2026-12-13: Plan approved. Unsigned exe is fine (Windows "Run anyway"). The owner will keep MAX updated as Claude/Codex formats change.
+- 2026-12-13: Repo made PUBLIC by owner decision. Codex is out of quota, so coworkers are Claude Sonnet 5.5 (medium) subagents until further notice. GitHub Actions is blocked: "account is locked due to a billing issue" (owner must fix on github.com/settings/billing).
 - 2026-12-13: Owner wants frequent commits and pushes (owner identity, no AI trailers). Repo github.com/krsticlazar/multi-agent-explorer created PRIVATE; making it public waits for the owner. From now on parallel code tasks use worktrees.
 
 ## Task status
