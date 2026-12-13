@@ -3,12 +3,13 @@ use std::{
     cmp::Reverse,
     collections::BTreeSet,
     path::Path,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime},
 };
 
 use eframe::egui::{self, Align, Frame, Label, Layout, RichText, ScrollArea};
 
 use crate::{
+    localtime,
     model::{Provider, Session, Status, Tokens},
     status::display_status,
 };
@@ -28,6 +29,14 @@ pub(super) struct Filters {
 }
 
 impl Filters {
+    fn is_active(&self) -> bool {
+        !self.query.is_empty()
+            || self.status.is_some()
+            || self.provider.is_some()
+            || self.model.is_some()
+            || self.role.is_some()
+    }
+
     fn matches(&self, session: &Session, status: Status, query: &str) -> bool {
         let matches_filter = |filter: &Option<String>, value: Option<&str>| {
             filter.as_deref().is_none_or(|filter| Some(filter) == value)
@@ -90,6 +99,9 @@ impl Filters {
                     .filter_map(|session| session.role.as_deref()),
             );
         });
+        if self.is_active() && ui.button("Clear filters").clicked() {
+            *self = Self::default();
+        }
     }
 }
 
@@ -126,10 +138,10 @@ pub(super) fn session_list(
     ui: &mut egui::Ui,
     sessions: &[Session],
     root: &Path,
-    last_refresh: Option<SystemTime>,
-    scan_error: Option<&ScanError>,
+    refresh: Result<Option<SystemTime>, &ScanError>,
     selected: &mut Option<Selection>,
     filters: &mut Filters,
+    utc_offset: Option<i64>,
 ) {
     ui.heading("Sessions");
     ui.add_space(f32::from(theme::ROW));
@@ -138,12 +150,12 @@ pub(super) fn session_list(
     ScrollArea::vertical()
         .id_salt("sessions_scroll")
         .show(ui, |ui| {
-            let message = match (scan_error, last_refresh, sessions.is_empty()) {
-                (Some(ScanError::UnreadableFolder), _, _) => Some(("Folder not readable", true)),
-                (Some(ScanError::Disconnected), _, _) => Some(("Refresh error", false)),
-                (None, None, _) => Some(("Scanning", false)),
-                (None, Some(_), true) => Some(("No sessions found", true)),
-                (None, Some(_), false) => None,
+            let message = match refresh {
+                Err(ScanError::UnreadableFolder) => Some(("Folder not readable", true)),
+                Err(ScanError::Disconnected) => Some(("Refresh error", false)),
+                Ok(None) => Some(("Scanning", false)),
+                Ok(Some(_)) if sessions.is_empty() => Some(("No sessions found", true)),
+                Ok(Some(_)) => None,
             };
             if let Some((message, show_path)) = message {
                 ui.label(message);
@@ -162,9 +174,6 @@ pub(super) fn session_list(
                 .collect();
             if rows.is_empty() {
                 ui.label("No matching sessions");
-                if ui.button("Clear filters").clicked() {
-                    *filters = Filters::default();
-                }
                 return;
             }
 
@@ -175,7 +184,7 @@ pub(super) fn session_list(
                     &right.id,
                 ))
             });
-            let today = utc_seconds(SystemTime::now()).div_euclid(86_400);
+            let today = localtime::seconds(SystemTime::now(), utc_offset).div_euclid(86_400);
             for provider in [Provider::Claude, Provider::Codex] {
                 let mut group = rows
                     .iter()
@@ -192,6 +201,7 @@ pub(super) fn session_list(
                         *status,
                         name,
                         today,
+                        utc_offset,
                         is_selected(selected.as_ref(), session),
                     ) {
                         *selected = Some((provider, session.id.clone()));
@@ -208,6 +218,7 @@ fn session_row(
     status: Status,
     name: &str,
     today: i128,
+    utc_offset: Option<i64>,
     selected: bool,
 ) -> bool {
     let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), 44.0));
@@ -260,41 +271,56 @@ fn session_row(
             });
         },
     );
-    let activity = formatted_time(session.last_activity, Some(today));
-    let metadata = format!(
-        "{} · {} · {activity}",
-        session.role.as_deref().unwrap_or(NA),
-        session.model.as_deref().unwrap_or(NA),
-    );
+    let metadata = row_metadata(session, name, today, utc_offset);
     row.add(Label::new(RichText::new(metadata).small().weak()).truncate());
     // Re-register after the child labels so the row stays the topmost click target.
     ui.interact(rect, id, egui::Sense::click()).clicked()
+}
+
+fn row_metadata(session: &Session, name: &str, today: i128, utc_offset: Option<i64>) -> String {
+    let role = present(session.role.as_deref()).filter(|role| {
+        !name.match_indices(role.trim()).any(|(start, matched)| {
+            let before = name[..start].chars().next_back();
+            let after = name[start + matched.len()..].chars().next();
+            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+        })
+    });
+    let activity = session
+        .last_activity
+        .map(|time| formatted_time(time, Some(today), utc_offset));
+    [role, present(session.model.as_deref()), activity.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 pub(super) fn session_details(
     ui: &mut egui::Ui,
     sessions: &[Session],
     selected: Option<&Selection>,
+    utc_offset: Option<i64>,
 ) {
     ui.heading("Session details");
     ui.add_space(f32::from(theme::ROW));
+    let Some(session) = sessions
+        .iter()
+        .find(|session| is_selected(selected, session))
+    else {
+        ui.label(RichText::new("Select a session to view details").weak());
+        return;
+    };
     ScrollArea::vertical()
-        .id_salt("details_scroll")
-        .show(ui, |ui| {
-            let Some(session) = sessions
-                .iter()
-                .find(|session| is_selected(selected, session))
-            else {
-                ui.label(RichText::new("Select a session to view details").weak());
-                return;
-            };
-            ui.push_id((provider_name(session.provider), &session.id), |ui| {
-                show_details(ui, session);
-            });
-        });
+        .id_salt((
+            "details_scroll",
+            provider_name(session.provider),
+            &session.id,
+        ))
+        .auto_shrink([false, false])
+        .show(ui, |ui| show_details(ui, session, utc_offset));
 }
 
-fn show_details(ui: &mut egui::Ui, session: &Session) {
+fn show_details(ui: &mut egui::Ui, session: &Session, utc_offset: Option<i64>) {
     let provider = provider_name(session.provider);
     let id = present(Some(&session.id));
     for (label, value) in [
@@ -328,12 +354,13 @@ fn show_details(ui: &mut egui::Ui, session: &Session) {
         );
     });
     field(ui, "Current task", session.task_id.as_deref());
-    field(ui, "Start time", Some(&formatted_time(session.start, None)));
-    field(
-        ui,
-        "Last activity",
-        Some(&formatted_time(session.last_activity, None)),
-    );
+    for (label, time) in [
+        ("Start time", session.start),
+        ("Last activity", session.last_activity),
+    ] {
+        let time = time.map(|time| formatted_time(time, None, utc_offset));
+        field(ui, label, time.as_deref());
+    }
     field(
         ui,
         "Duration",
@@ -458,7 +485,11 @@ fn display_name(session: &Session) -> Cow<'_, str> {
         .char_indices()
         .nth(8)
         .map_or(session.id.len(), |(end, _)| end);
-    session.id[..end].into()
+    let short_id = &session.id[..end];
+    if session.provider == Provider::Claude && session.parent_id.is_some() {
+        return format!("Subagent {short_id}").into();
+    }
+    short_id.into()
 }
 
 fn token_count(value: Option<u64>) -> String {
@@ -507,29 +538,10 @@ fn formatted_duration(start: Option<SystemTime>, last_activity: Option<SystemTim
     }
 }
 
-fn utc_seconds(time: SystemTime) -> i128 {
-    match time.duration_since(UNIX_EPOCH) {
-        Ok(duration) => i128::from(duration.as_secs()),
-        Err(error) => {
-            let duration = error.duration();
-            -i128::from(duration.as_secs()) - i128::from(duration.subsec_nanos() > 0)
-        }
-    }
-}
-
-fn formatted_time(time: Option<SystemTime>, today: Option<i128>) -> String {
-    let Some(time) = time else {
-        return NA.to_owned();
-    };
-    let seconds = utc_seconds(time);
+fn formatted_time(time: SystemTime, today: Option<i128>, utc_offset: Option<i64>) -> String {
+    let seconds = localtime::seconds(time, utc_offset);
     let day = seconds.div_euclid(86_400);
-    let clock = seconds.rem_euclid(86_400);
-    let clock = format!(
-        "{:02}:{:02}:{:02} UTC",
-        clock / 3600,
-        clock / 60 % 60,
-        clock % 60
-    );
+    let clock = localtime::clock(seconds, utc_offset);
     if today == Some(day) {
         return clock;
     }
@@ -551,6 +563,7 @@ fn formatted_time(time: Option<SystemTime>, today: Option<i128>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::UNIX_EPOCH;
 
     fn session() -> Session {
         Session {
@@ -585,6 +598,24 @@ mod tests {
         assert_eq!(display_name(&session), "12345678");
         session.id = "αβγδεζηθικ".into();
         assert_eq!(display_name(&session), "αβγδεζηθ");
+        session.provider = Provider::Claude;
+        session.parent_id = Some("parent".into());
+        assert_eq!(display_name(&session), "Subagent αβγδεζηθ");
+    }
+
+    #[test]
+    fn row_metadata_omits_repeated_role_and_missing_fields() {
+        let mut session = session();
+        session.name = None;
+        session.last_activity = Some(UNIX_EPOCH);
+        assert_eq!(
+            row_metadata(&session, &display_name(&session), 0, Some(3600)),
+            "gpt-6.2-sol · 01:00:00"
+        );
+        session.model = Some(" ".into());
+        session.last_activity = None;
+        assert_eq!(row_metadata(&session, "Backendless", 0, None), "Backend");
+        assert_eq!(row_metadata(&session, "Backend", 0, None), "");
     }
 
     #[test]
@@ -649,14 +680,22 @@ mod tests {
     fn shows_utc_dates_for_earlier_activity_and_details() {
         let leap_day = UNIX_EPOCH + Duration::from_secs(1_709_164_800);
         assert_eq!(
-            formatted_time(Some(leap_day), None),
+            formatted_time(leap_day, None, None),
             "2024-02-29 00:00:00 UTC"
         );
-        let today = utc_seconds(leap_day).div_euclid(86_400);
-        assert_eq!(formatted_time(Some(leap_day), Some(today)), "00:00:00 UTC");
+        let today = localtime::seconds(leap_day, None).div_euclid(86_400);
+        assert_eq!(formatted_time(leap_day, Some(today), None), "00:00:00 UTC");
         assert_eq!(
-            formatted_time(Some(UNIX_EPOCH - Duration::from_millis(1)), Some(0)),
+            formatted_time(UNIX_EPOCH - Duration::from_millis(1), Some(0), None),
             "1969-12-31 23:59:59 UTC"
+        );
+        assert_eq!(
+            formatted_time(leap_day, Some(today), Some(-3600)),
+            "2024-02-28 23:00:00"
+        );
+        assert_eq!(
+            formatted_time(leap_day, Some(today - 1), Some(-3600)),
+            "23:00:00"
         );
     }
 }

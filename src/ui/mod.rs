@@ -6,12 +6,13 @@ use std::{
     path::PathBuf,
     sync::mpsc::{self, Receiver, TryRecvError},
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime},
 };
 
 use eframe::egui::{self, Align, Button, CentralPanel, Label, Layout, Panel, RichText};
 
 use crate::{
+    localtime,
     model::{Provider, Session, Status},
     scan,
     status::display_status,
@@ -34,6 +35,7 @@ pub struct App {
     refreshes: Receiver<Option<(Vec<Session>, SystemTime)>>,
     sessions: Vec<Session>,
     last_refresh: Option<SystemTime>,
+    utc_offset: Option<i64>,
     scan_error: Option<ScanError>,
     selected: Option<(Provider, String)>,
     filters: explorer::Filters,
@@ -43,6 +45,7 @@ pub struct App {
 impl App {
     pub fn new(ctx: &egui::Context, root: PathBuf) -> Self {
         theme::apply(ctx);
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(1280.0, 800.0)));
 
         let (scan_tx, scan_rx) = mpsc::channel();
         let (refresh_tx, refreshes) = mpsc::channel();
@@ -67,6 +70,7 @@ impl App {
             refreshes,
             sessions: Vec::new(),
             last_refresh: None,
+            utc_offset: None,
             scan_error: None,
             selected: None,
             filters: explorer::Filters::default(),
@@ -98,7 +102,11 @@ impl App {
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if let Some(time) = self.last_refresh {
-                    ui.label(RichText::new(utc_clock(time)).monospace().size(12.0));
+                    let clock = localtime::clock(
+                        localtime::seconds(time, self.utc_offset),
+                        self.utc_offset,
+                    );
+                    ui.label(RichText::new(clock).monospace().size(12.0));
                 }
                 if self.scan_error.is_some() {
                     ui.label(RichText::new("Refresh error").color(theme::FAILED));
@@ -165,6 +173,8 @@ impl eframe::App for App {
                 Ok(Some((sessions, time))) => {
                     self.sessions = sessions;
                     self.last_refresh = Some(time);
+                    // shortcut: offset is read once per refresh; DST edge minutes may be off, upgrade if it matters
+                    self.utc_offset = localtime::utc_offset();
                     self.scan_error = None;
                 }
                 Ok(None) => self.scan_error = Some(ScanError::UnreadableFolder),
@@ -210,14 +220,19 @@ impl eframe::App for App {
                         ui,
                         &self.sessions,
                         &self.root,
-                        self.last_refresh,
-                        self.scan_error.as_ref(),
+                        self.scan_error.as_ref().map_or(Ok(self.last_refresh), Err),
                         &mut self.selected,
                         &mut self.filters,
+                        self.utc_offset,
                     );
                 });
             CentralPanel::default().frame(body).show(ui, |ui| {
-                explorer::session_details(ui, &self.sessions, self.selected.as_ref())
+                explorer::session_details(
+                    ui,
+                    &self.sessions,
+                    self.selected.as_ref(),
+                    self.utc_offset,
+                )
             });
         } else {
             CentralPanel::default().frame(body).show(ui, |ui| {
@@ -239,18 +254,4 @@ fn status_label(ui: &mut egui::Ui, status: Status) {
         Label::new(RichText::new(status.label()).color(color))
             .wrap_mode(egui::TextWrapMode::Extend),
     );
-}
-
-fn utc_clock(time: SystemTime) -> String {
-    let seconds = time
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-        % 86_400;
-    format!(
-        "{:02}:{:02}:{:02} UTC",
-        seconds / 3_600,
-        seconds / 60 % 60,
-        seconds % 60
-    )
 }
