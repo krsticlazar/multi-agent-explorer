@@ -134,18 +134,32 @@ src/ui/{mod,theme,explorer,overview,tree}.rs
 - SmartScreen and Gatekeeper warnings on unsigned exes.
 - Linux and macOS builds are tested only in CI.
 
-## After v1 (owner request 2026-12-13)
-- Workspace launcher: one portable exe from GitHub Releases keeps a list of project folders (Add / Remove). Clicking one opens its dashboard. Only one workspace is scanned at a time. Leaving it stops that scanner, and opening another starts a fresh one. The list lives in the OS config dir (e.g. %APPDATA%\max), never in a project.
-- Keep this in mind for v1: the scan thread must stop cleanly when its receiver is dropped (verified: dropping `App` ends the relay and scanner threads).
-- Add a classic menu bar like any desktop app: File > Open folder..., Open recent, Close workspace, Exit.
-- Later, low priority: the header clock jumps every 5 s with each refresh instead of ticking smoothly.
+## After v1 (owner requests 2026-12-13 to 2026-12-15)
+
+Done (2026-12-15, all on main):
+- Workspace launcher: the app opens on a workspace list (click to open, Remove, Open folder..., Add folder...). File menu: New window, Open folder..., Open recent, Refresh workspace (F5), Close workspace, Exit. The list is `workspaces.txt` in the OS config dir (`%APPDATA%\max` on Windows), never in a project. One workspace per window; closing it drops `App`, which stops its scanner.
+- Header and window title show the open project's name and path (the old "[MAX]" title made every folder look like MAX).
+- Open in Codex button for Codex sessions with a safe id (`codex://threads/<id>`, tested by the owner by hand).
+- Ponytail audit (ultra, Opus 5.5 medium) and its 12 findings fixed and reviewed: worktree scoping, slash-command rows, safer git spawn (PATH lookup, CREATE_NO_WINDOW), linked store roots, one timestamp parser, dead code removed, file list rebuilt on each discovery.
+- Codex subagents (Codex 0.175 `thread_spawn`): parent link, nickname as name and `agent_path` leaf as role; they inherit the parent's process state. Terminal `codex` processes (no thread id on the command line) in the project mark the N most recently active top-level interactive threads as alive.
+- Claude subagents that end with a SubagentHandback call count as Done.
+- UI redesign with the unslop skill (graphite theme, status lamps, see docs/DESIGN.md). Sessions and Family Tree merged into one Sessions tab: a filtered list that is already a tree.
+- Smaller default window and File > New window (a second independent process, for two monitors).
+
+Open:
+- A parent with an active subagent sorts by its own last activity, so it may not be on top.
+- Two terminal `codex` sessions in one folder: the "N most recent threads are alive" rule can pick the wrong thread; matching `codex resume <id>` args would fix part of it.
+- Header clock moves in 5 s steps (low priority).
+- No test drives `Scanner::tick` (the Dead to Unknown branch for unreadable exec cwd is untested).
+- Linux and macOS builds untested locally; CI and releases blocked until GitHub billing is fixed, then tag `v0.1.0`.
 
 ## Decisions
 - 2026-12-15: Workspace launcher shipped early at owner request: the app opens on the workspace list, File menu (Open folder, Open recent, Close workspace, Exit), list kept in the OS config dir as workspaces.txt.
-- 2026-12-15: Owner GUI check passed except the 5 s clock jumps (low priority). Billing, Linux and macOS checks are postponed. Workspace launcher is postponed to a later session.
+- 2026-12-15: Owner GUI check passed except the 5 s clock jumps (low priority). Billing, Linux and macOS checks are postponed.
+- 2026-12-15: Coworkers are now Claude Opus 5.5 (medium) subagents. They may commit each small piece themselves (owner identity, no AI trailers); the lead reviews and pushes. OWNER-TODO.md was deleted; audit-report.md and audit_tut.txt stay local (git-excluded).
 - 2026-12-13: Plan approved. Unsigned exe is fine (Windows "Run anyway"). The owner will keep MAX updated as Claude/Codex formats change.
 - 2026-12-13: Repo made PUBLIC by owner decision. Codex is out of quota, so coworkers are Claude Sonnet 5.5 (medium) subagents until further notice. GitHub Actions is blocked: "account is locked due to a billing issue" (owner must fix on github.com/settings/billing).
-- 2026-12-13: Owner wants frequent commits and pushes (owner identity, no AI trailers). Repo github.com/krsticlazar/multi-agent-explorer created PRIVATE; making it public waits for the owner. From now on parallel code tasks use worktrees.
+- 2026-12-13: Owner wants frequent commits and pushes (owner identity, no AI trailers). Repo github.com/krsticlazar/multi-agent-explorer (made public the same day). From now on parallel code tasks use worktrees.
 
 ## Task status
 | Step | Task | Status |
