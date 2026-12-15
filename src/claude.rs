@@ -109,6 +109,7 @@ pub struct ClaudeFile {
     tokens: Tokens,
     counted_messages: HashSet<String>,
     turn_state: TurnState,
+    handed_back: bool,
 }
 
 impl ClaudeFile {
@@ -153,20 +154,30 @@ impl ClaudeFile {
                     self.model = Some(model);
                 }
                 self.add_usage(message);
-                self.turn_state = match message["stop_reason"].as_str() {
-                    Some("end_turn") => TurnState::Done,
-                    Some("tool_use") => TurnState::InProgress,
-                    _ if content_blocks(message)
-                        .any(|block| block["type"].as_str() == Some("tool_use")) =>
-                    {
-                        TurnState::InProgress
+                // A subagent ends by calling SubagentHandback; its tool result is the last row.
+                self.handed_back |= content_blocks(message).any(|block| {
+                    block["type"].as_str() == Some("tool_use")
+                        && block["name"].as_str() == Some("SubagentHandback")
+                });
+                self.turn_state = if self.handed_back {
+                    TurnState::Done
+                } else {
+                    match message["stop_reason"].as_str() {
+                        Some("end_turn") => TurnState::Done,
+                        Some("tool_use") => TurnState::InProgress,
+                        _ if content_blocks(message)
+                            .any(|block| block["type"].as_str() == Some("tool_use")) =>
+                        {
+                            TurnState::InProgress
+                        }
+                        _ => TurnState::Unknown,
                     }
-                    _ => TurnState::Unknown,
                 };
             }
             // Compaction summaries and local slash commands are bookkeeping, even though they use user rows.
             Some("user")
-                if row["isCompactSummary"].as_bool() != Some(true)
+                if !self.handed_back
+                    && row["isCompactSummary"].as_bool() != Some(true)
                     && !message["content"].as_str().is_some_and(|text| {
                         text.starts_with("<command-name>") || text.starts_with("<local-command-")
                     }) =>
@@ -424,6 +435,14 @@ mod tests {
             session.last_activity,
             Some(UNIX_EPOCH + Duration::from_secs(1_709_164_801))
         );
+    }
+
+    #[test]
+    fn subagent_hand_back_ends_the_turn() {
+        let mut file = ClaudeFile::new(Path::new("p/subagents/agent-a.jsonl"));
+        file.feed(r#"{"sessionId":"p","agentId":"a","type":"assistant","message":{"stop_reason":"tool_use","content":[{"type":"tool_use","name":"SubagentHandback"}]}}"#);
+        file.feed(r#"{"type":"user","message":{"content":[{"type":"tool_result"}]}}"#);
+        assert_eq!(file.session().unwrap().turn_state, TurnState::Done);
     }
 
     #[test]
