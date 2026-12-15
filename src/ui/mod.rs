@@ -54,7 +54,6 @@ pub struct App {
 
 impl App {
     pub fn new(root: PathBuf) -> Self {
-
         let (scan_tx, scan_rx) = mpsc::channel();
         let (refresh_tx, refreshes) = mpsc::channel();
         scan::run(root.clone(), scan_tx, REFRESH);
@@ -95,25 +94,35 @@ impl App {
         }
     }
 
+    pub(super) fn folder_name(&self) -> String {
+        self.root
+            .file_name()
+            .unwrap_or_else(|| self.root.as_os_str())
+            .to_string_lossy()
+            .into_owned()
+    }
+
     fn header(&self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("[MAX]").monospace().size(theme::TITLE_SIZE));
-            ui.label(RichText::new("Multi-Agent Explorer").size(theme::TITLE_SIZE));
-            ui.add_space(theme::SECTION - theme::INLINE);
-            let folder = self
-                .root
-                .file_name()
-                .unwrap_or_else(|| self.root.as_os_str())
-                .to_string_lossy();
+            // The project, not the app, is the title: users read it to see which folder is open.
             let project_width = (ui.available_width() - 180.0).max(0.0);
             ui.allocate_ui_with_layout(
                 egui::vec2(project_width, ui.spacing().interact_size.y),
                 Layout::left_to_right(Align::Center),
                 |ui| {
                     ui.add(
-                        Label::new(RichText::new(format!("Project: {folder}")).weak()).truncate(),
+                        Label::new(RichText::new(self.folder_name()).size(theme::TITLE_SIZE))
+                            .truncate(),
                     )
                     .on_hover_text(self.root.to_string_lossy());
+                    ui.add(
+                        Label::new(
+                            RichText::new(self.root.to_string_lossy())
+                                .monospace()
+                                .weak(),
+                        )
+                        .truncate(),
+                    );
                 },
             );
 

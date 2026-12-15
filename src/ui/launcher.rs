@@ -13,6 +13,7 @@ pub struct Launcher {
     workspaces: Vec<PathBuf>,
     open: Option<App>,
     error: Option<String>,
+    title: String,
 }
 
 impl Launcher {
@@ -22,6 +23,7 @@ impl Launcher {
             workspaces: load(),
             open: None,
             error: None,
+            title: String::new(),
         };
         if let Some(folder) = folder {
             launcher.open(folder);
@@ -142,7 +144,11 @@ impl Launcher {
         });
         if let Some(path) = list_path() {
             ui.add_space(theme::SECTION);
-            ui.label(RichText::new(format!("List file: {}", path.display())).small().weak());
+            ui.label(
+                RichText::new(format!("List file: {}", path.display()))
+                    .small()
+                    .weak(),
+            );
         }
     }
 }
@@ -155,6 +161,14 @@ impl eframe::App for Launcher {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let title = match &self.open {
+            Some(app) => format!("{} - Multi-Agent Explorer", app.folder_name()),
+            None => "Multi-Agent Explorer".to_owned(),
+        };
+        if title != self.title {
+            ui.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
         Panel::top("menu")
             .frame(egui::Frame::new().fill(theme::SURFACE).inner_margin(2.0))
             .show(ui, |ui| self.menu(ui));
