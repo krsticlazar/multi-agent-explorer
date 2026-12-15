@@ -103,6 +103,7 @@ src/ui/{mod,theme,explorer,overview,tree}.rs
   - Run it by hand on two throwaway sessions: one idle, one with an active turn.
 - **5.2 The owner decides whether the button ships. [GATE]**
 - **5.3 The button (Luna)**, only for the cases that passed 5.1.
+- 2026-12-15 result: the owner tested `codex://threads/<id>` by hand; it opens the thread in the ChatGPT desktop app. The button is approved but postponed.
 
 ## Phase 6: Release
 
@@ -135,9 +136,12 @@ src/ui/{mod,theme,explorer,overview,tree}.rs
 
 ## After v1 (owner request 2026-12-13)
 - Workspace launcher: one portable exe from GitHub Releases keeps a list of project folders (Add / Remove). Clicking one opens its dashboard. Only one workspace is scanned at a time. Leaving it stops that scanner, and opening another starts a fresh one. The list lives in the OS config dir (e.g. %APPDATA%\max), never in a project.
-- Keep this in mind for v1: the scan thread must stop cleanly when its receiver is dropped.
+- Keep this in mind for v1: the scan thread must stop cleanly when its receiver is dropped (verified: dropping `App` ends the relay and scanner threads).
+- Add a classic menu bar like any desktop app: File > Open folder..., Open recent, Close workspace, Exit.
+- Later, low priority: the header clock jumps every 5 s with each refresh instead of ticking smoothly.
 
 ## Decisions
+- 2026-12-15: Owner GUI check passed except the 5 s clock jumps (low priority). Billing, Linux and macOS checks are postponed. Workspace launcher and the Open in Codex button are postponed to a later session.
 - 2026-12-13: Plan approved. Unsigned exe is fine (Windows "Run anyway"). The owner will keep MAX updated as Claude/Codex formats change.
 - 2026-12-13: Repo made PUBLIC by owner decision. Codex is out of quota, so coworkers are Claude Sonnet 5.5 (medium) subagents until further notice. GitHub Actions is blocked: "account is locked due to a billing issue" (owner must fix on github.com/settings/billing).
 - 2026-12-13: Owner wants frequent commits and pushes (owner identity, no AI trailers). Repo github.com/krsticlazar/multi-agent-explorer created PRIVATE; making it public waits for the owner. From now on parallel code tasks use worktrees.
