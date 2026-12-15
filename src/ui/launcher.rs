@@ -7,6 +7,11 @@ use eframe::egui::{self, Button, CentralPanel, Label, MenuBar, Panel, RichText};
 
 use super::{App, theme};
 
+const NEW_WINDOW: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
+    egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+    egui::Key::N,
+);
+
 /// Top-level window: a File menu, the saved workspace list, and at most one open dashboard.
 /// Closing a dashboard drops its `App`, which ends its scanner thread on the next send.
 pub struct Launcher {
@@ -70,6 +75,14 @@ impl Launcher {
         }
     }
 
+    /// A separate process with its own scanner, so two windows can watch two workspaces.
+    fn new_window(&mut self) {
+        let spawned = env::current_exe().and_then(|exe| std::process::Command::new(exe).spawn());
+        if let Err(error) = spawned {
+            self.error = Some(format!("Could not open a new window: {error}"));
+        }
+    }
+
     fn save(&mut self) {
         if let Err(error) = save(&self.workspaces) {
             self.error = Some(format!("Could not save the workspace list: {error}"));
@@ -79,6 +92,14 @@ impl Launcher {
     fn menu(&mut self, ui: &mut egui::Ui) {
         MenuBar::new().ui(ui, |ui| {
             ui.menu_button("File", |ui| {
+                let shortcut = ui.ctx().format_shortcut(&NEW_WINDOW);
+                if ui
+                    .add(Button::new("New window").shortcut_text(shortcut))
+                    .clicked()
+                {
+                    self.new_window();
+                }
+                ui.separator();
                 if ui.button("Open folder...").clicked() {
                     self.pick(true);
                 }
@@ -269,6 +290,9 @@ impl eframe::App for Launcher {
         if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::F5)) {
             self.refresh();
         }
+        if ui.input_mut(|input| input.consume_shortcut(&NEW_WINDOW)) {
+            self.new_window();
+        }
         Panel::top("menu")
             .frame(
                 egui::Frame::new()
@@ -308,6 +332,7 @@ fn load() -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+// shortcut: each window keeps its own copy and rewrites the whole file, so with two windows the last writer wins; merge with the file on save if that bites.
 fn save(workspaces: &[PathBuf]) -> std::io::Result<()> {
     let path = list_path().ok_or_else(|| std::io::Error::other("no config directory"))?;
     fs::create_dir_all(path.parent().expect("list path has a parent"))?;
