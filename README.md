@@ -13,7 +13,8 @@ Download the binary for your operating system from [GitHub Releases](https://git
 Start MAX and it opens on your workspace list.
 
 - Click a saved folder to open its dashboard, or choose **Open folder...**.
-- The **File** menu has Open folder..., Open recent, Refresh workspace (F5), Close workspace and Exit.
+- The **File** menu has New window (Ctrl+Shift+N), Open folder..., Open recent, Refresh workspace (F5), Close workspace and Exit.
+- **New window** starts a second, independent MAX window, so you can watch two workspaces side by side or on two monitors.
 - `max <folder>` opens that folder directly.
 - The list is a plain text file in the OS config folder (`%APPDATA%\max\workspaces.txt` on Windows), never inside a project.
 
