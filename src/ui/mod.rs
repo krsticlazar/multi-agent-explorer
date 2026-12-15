@@ -271,7 +271,7 @@ impl eframe::App for App {
             });
             return;
         }
-        let list_width = (ui.available_width() * 0.45).max(360.0);
+        let list_width = (ui.available_width() * 0.45).max(456.0);
         Panel::left("session_list")
             .exact_size(list_width)
             .frame(body)

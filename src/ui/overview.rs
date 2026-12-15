@@ -143,7 +143,8 @@ pub(super) fn overview(ui: &mut egui::Ui, sessions: &[Session], plan: Option<&Pl
         .id_salt("overview_scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.set_max_width(960.0);
+            // set_max_width can widen the ui, so cap at the space a narrow window has.
+            ui.set_max_width(ui.available_width().min(960.0));
             ui.horizontal(|ui| {
                 ui.label(RichText::new(sessions.len().to_string()).size(32.0));
                 ui.label(RichText::new("Total sessions").weak());
