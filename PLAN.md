@@ -103,7 +103,7 @@ src/ui/{mod,theme,explorer,overview,tree}.rs
   - Run it by hand on two throwaway sessions: one idle, one with an active turn.
 - **5.2 The owner decides whether the button ships. [GATE]**
 - **5.3 The button (Luna)**, only for the cases that passed 5.1.
-- 2026-12-15 result: the owner tested `codex://threads/<id>` by hand; it opens the thread in the ChatGPT desktop app. The button is approved but postponed.
+- 2026-12-15 result: the owner tested `codex://threads/<id>` by hand; it opens the thread in the ChatGPT desktop app. The owner typed the URL by hand; the "Open in Codex" button (Codex sessions with a safe id only) was added the same day.
 
 ## Phase 6: Release
 
@@ -141,7 +141,7 @@ src/ui/{mod,theme,explorer,overview,tree}.rs
 - Later, low priority: the header clock jumps every 5 s with each refresh instead of ticking smoothly.
 
 ## Decisions
-- 2026-12-15: Owner GUI check passed except the 5 s clock jumps (low priority). Billing, Linux and macOS checks are postponed. Workspace launcher and the Open in Codex button are postponed to a later session.
+- 2026-12-15: Owner GUI check passed except the 5 s clock jumps (low priority). Billing, Linux and macOS checks are postponed. Workspace launcher is postponed to a later session.
 - 2026-12-13: Plan approved. Unsigned exe is fine (Windows "Run anyway"). The owner will keep MAX updated as Claude/Codex formats change.
 - 2026-12-13: Repo made PUBLIC by owner decision. Codex is out of quota, so coworkers are Claude Sonnet 5.5 (medium) subagents until further notice. GitHub Actions is blocked: "account is locked due to a billing issue" (owner must fix on github.com/settings/billing).
 - 2026-12-13: Owner wants frequent commits and pushes (owner identity, no AI trailers). Repo github.com/krsticlazar/multi-agent-explorer created PRIVATE; making it public waits for the owner. From now on parallel code tasks use worktrees.

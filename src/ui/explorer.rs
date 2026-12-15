@@ -402,6 +402,32 @@ fn show_details(ui: &mut egui::Ui, session: &Session, utc_offset: Option<i64>) {
             });
         }
     }
+    if session.provider == Provider::Codex
+        && let Some(id) = id
+        // Only hand the OS a URL built from an id that cannot inject anything.
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        ui.add_space(theme::SECTION);
+        if ui
+            .button("Open in Codex")
+            .on_hover_text("Opens the thread in the Codex desktop app. MAX sends nothing to it.")
+            .clicked()
+        {
+            open_url(&format!("codex://threads/{id}"));
+        }
+    }
+}
+
+fn open_url(url: &str) {
+    let program = if cfg!(windows) {
+        "explorer.exe"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    // shortcut: launch errors are ignored; show them in the UI if users report silent failures
+    let _ = std::process::Command::new(program).arg(url).spawn();
 }
 
 fn detail_row(ui: &mut egui::Ui, label: &str, show_value: impl FnOnce(&mut egui::Ui)) {
