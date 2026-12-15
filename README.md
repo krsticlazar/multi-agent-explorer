@@ -2,7 +2,7 @@
 
 MAX is a read-only desktop monitor for Claude Code and Codex sessions associated with one project folder. It shows session and task status in a Rust and egui application.
 
-![MAX screenshot](docs/screenshot.png)
+![MAX Sessions tab with a session selected](docs/screenshot.png)
 
 ## Download
 
@@ -10,7 +10,14 @@ Download the binary for your operating system from [GitHub Releases](https://git
 
 ## Run
 
-Start it to get the workspace list: open a folder with File > Open folder..., or reopen one from the list. `max <folder>` opens that dashboard directly. The list is a plain text file in the OS config folder (`%APPDATA%\max\workspaces.txt` on Windows).
+Start it to get the workspace list. Click a saved folder to open it, or use **Open folder...** (also in the File menu, next to Open recent, Refresh workspace (F5) and Close workspace). `max <folder>` opens that folder directly. The list is a plain text file in the OS config folder (`%APPDATA%\max\workspaces.txt` on Windows).
+
+![Workspace list](docs/screenshot-launcher.png)
+
+An open folder has two tabs:
+
+- **Sessions**: one tree of Claude Code and Codex sessions, newest first, with subagents and workers nested under their parent, plus search and filters. Selecting a session shows its details: model, IDs, status, times, token usage, parent and branch. Codex threads get an **Open in Codex** button that opens the thread in the Codex desktop app.
+- **Overview**: the status mix of all sessions, provider and task counts, token totals and PLAN.md progress.
 
 ## What MAX reads
 

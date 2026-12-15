@@ -1,113 +1,141 @@
 # Multi-Agent Explorer (MAX)
 
-GUI design for PLAN step 1.5. MAX is a compact, dark egui desktop monitor
-for one project folder. Use a plain monospace `[MAX]` wordmark beside the full
-app name. Keep provider colors on session metadata and use no animations.
+GUI design for MAX, a compact, dark egui desktop monitor for one project
+folder.
+
+## Direction
+
+- Product: a read-only desk monitor that shows which Claude Code and Codex
+  agents work in one project folder, for the developer who runs them.
+- Character: quiet, exact, watchful.
+- World: an instrument panel on a night shift. Graphite surfaces, small
+  indicator lamps, tabular readouts.
+- Moment: the Overview status bar, the one place where several status hues
+  sit side by side.
+- Signature: the status lamp, a 6 pt colored dot before the exact status
+  label. Status hues appear only on lamps, status labels and the status bar.
+  The chrome stays neutral: no provider colors, no gradients, no animations.
 
 ## Main window
 
 ```text
 +------------------------------------------------------------------------------+
-| [MAX] Multi-Agent Explorer     Project: Example       LIVE  14:32:05         |
+| File                                                                         |
 +------------------------------------------------------------------------------+
-| Sessions 8    Running 3    Idle 2    Completed 3                             |
-+------------------------------------------------------------------------------+
-| Sessions  |  Family Tree  |  Overview                                        |
+| example-project                                          * Live  14:32:05    |
+| D:\Example\example-project                                                   |
+|                                                                              |
+| Sessions  Overview    Sessions 8  * Running 3  * Idle 2  * Completed 3       |
+| ========                                                                     |
 +--------------------------------------+---------------------------------------+
-| Search sessions                      | Session details                       |
-| Status                               | Provider | Model | Role     |         |
-|                                      | Session name   Backend Worker         |
-| Claude Code                          | Role           Worker                 |
-| | Director             * Running     | Provider       Codex                  |
-|   Director / Sonnet     14:32:01     | Model          GPT-6.2-Sol            |
-|                                      | Reasoning effort  Medium              |
-| Codex                                | Thread ID      2b8a...  [Copy ID]     |
-| | Backend Worker       * Running     | Status         * Running              |
-|   Worker / GPT-6.2-Sol   14:31:58    | Working directory  D:\Example         |
-|                                      | Current task   TASK-008               |
+| Search sessions                      | Backend Worker                        |
+| [Status v] [Provider v] [Model] [Role]| * Running  Codex                     |
+|                                      |                                       |
+| Director                 * Running   | Role              Worker              |
+| Claude Code · sonnet · 14:32:01      | ...                                   |
+|   | Kuhn · reader        * Idle      |                                       |
+|   | Claude Code · sonnet · 14:30:12  |                                       |
+|   | TASK-008 Backend     * Running   | [Open in Codex]                       |
 +--------------------------------------+---------------------------------------+
-| Local monitoring | Read-only | Refresh 5 s                                   |
+| Local monitoring · Read-only · Refresh 5 s                                   |
 +------------------------------------------------------------------------------+
 ```
 
-- Keep the header, count strip, tabs, and footer visible. In Sessions, give the
-  list roughly 45% of the body width and scroll each pane independently.
-- Show the last successful refresh in local `HH:mm:ss` beside `LIVE` and
-  its green dot. Show
-  `Scanning` before the first result and `Refresh error` when a refresh fails.
-  Retain the last successful time when available.
-- The count strip summarizes the full project across tabs and filters. It
-  shows total sessions plus counts for Running, Idle, and Completed. Each
-  status count includes its colored dot and label.
-- Sessions is the default tab. Family Tree and Overview are Phase 4 views.
-  Overview shows project-wide session counts and any available task counts and
-  token totals. Show phase and progress only when the plan yields them directly.
+- The File menu holds Open folder..., Open recent, Refresh workspace (F5),
+  Close workspace and Exit. Refresh workspace restarts the scan of the open
+  folder from scratch.
+- One header strip holds the project name (20 pt), its full path (12 pt
+  monospace, secondary), `Live` with a green lamp and the last refresh time in
+  local `HH:mm:ss`, then the tabs on the left and the count strip on the right.
+  Show `Scanning` before the first result and `Refresh error` when a refresh
+  fails. Retain the last successful time when available.
+- Tabs are plain text. The open tab is primary text with a 2 pt off-white
+  underline on the header's bottom hairline; the others are secondary text.
+- The count strip summarizes the full project across tabs and filters: total
+  sessions plus Running, Idle and Completed, each with its lamp and label.
+- Sessions has the session tree on the left (45% of the body width, background
+  fill) and details on the right (surface fill). Each pane scrolls on its own.
+  Overview uses the whole body.
 
 ## Theme and density
 
-Use opaque sRGB colors. Keep status chips on the underlying panel or row
-fill. Use a neutral outline to make the chip shape visible.
+Use opaque sRGB colors from one graphite ramp. Depth comes from surface steps
+and 1 pt hairlines, not shadows; only popups keep a soft neutral shadow.
 
 | Fill or border | Hex |
 | --- | --- |
-| Window background | `#101217` |
-| Surface | `#191D26` |
-| Hovered row or control | `#222936` |
-| Selected row or active tab | `#263044` |
-| Border and dividers | `#343D4E` |
+| Window background, list pane | `#141518` |
+| Surface: details pane, cards, inactive controls | `#1A1B1F` |
+| Hovered row or control | `#222328` |
+| Selected row or card | `#2A2B31` |
+| Hairlines and control borders | `#2F3036` |
+| Hovered and open control border | `#4A4C53` |
+
+There is no extra accent hue. Off-white primary text marks the selection (a
+2 pt bar on the left edge of the selected row or card), the open tab, keyboard
+focus outlines, and fills the one primary button per screen (Open folder... in
+the workspace list, Open in Codex in details) with background-colored text
+(14.93:1).
 
 Contrast ratios below are computed from sRGB relative luminance. All listed
-foregrounds meet **4.5:1** against the window background and all three surface
-fills. The minimum is **5.24:1**. Use primary text for keyboard focus outlines.
+foregrounds meet **4.5:1** against the background and all three surface
+fills. The minimum is **5.27:1**.
 
 | Foreground or exact status label | Hex | Background | Surface | Hover | Selected |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Primary text | `#E9EDF5` | 15.97:1 | 14.37:1 | 12.44:1 | 11.27:1 |
-| Secondary text | `#ADB8CA` | 9.35:1 | 8.42:1 | 7.29:1 | 6.60:1 |
-| Claude accent (purple) | `#C59BFF` | 8.48:1 | 7.64:1 | 6.61:1 | 5.98:1 |
-| Codex accent (blue) | `#83B6FF` | 9.01:1 | 8.11:1 | 7.02:1 | 6.36:1 |
-| Running | `#70DC91` | 11.00:1 | 9.91:1 | 8.58:1 | 7.76:1 |
-| Idle | `#A7B2C4` | 8.75:1 | 7.88:1 | 6.82:1 | 6.17:1 |
-| Completed | `#68D5C0` | 10.59:1 | 9.53:1 | 8.25:1 | 7.47:1 |
-| Waiting | `#EBC768` | 11.51:1 | 10.36:1 | 8.97:1 | 8.12:1 |
-| Question | `#EBC768` | 11.51:1 | 10.36:1 | 8.97:1 | 8.12:1 |
-| Blocked | `#EBC768` | 11.51:1 | 10.36:1 | 8.97:1 | 8.12:1 |
-| Partial | `#EBC768` | 11.51:1 | 10.36:1 | 8.97:1 | 8.12:1 |
-| Rate Limited | `#EBC768` | 11.51:1 | 10.36:1 | 8.97:1 | 8.12:1 |
-| Failed | `#FF8B96` | 8.37:1 | 7.54:1 | 6.52:1 | 5.91:1 |
-| Interrupted | `#FFA870` | 9.89:1 | 8.90:1 | 7.71:1 | 6.98:1 |
-| Unknown | `#98A4B7` | 7.43:1 | 6.69:1 | 5.79:1 | 5.24:1 |
+| Primary text | `#E8E8EB` | 14.93:1 | 14.07:1 | 12.82:1 | 11.54:1 |
+| Secondary text | `#A4A6AD` | 7.51:1 | 7.08:1 | 6.45:1 | 5.80:1 |
+| Running | `#6FD08C` | 9.63:1 | 9.08:1 | 8.27:1 | 7.44:1 |
+| Idle | `#A4A6AD` | 7.51:1 | 7.08:1 | 6.45:1 | 5.80:1 |
+| Completed | `#6CC9B9` | 9.30:1 | 8.76:1 | 7.99:1 | 7.18:1 |
+| Waiting, Question, Blocked, Partial, Rate Limited | `#E3C26D` | 10.61:1 | 10.00:1 | 9.11:1 | 8.20:1 |
+| Failed | `#F2878F` | 7.51:1 | 7.08:1 | 6.45:1 | 5.80:1 |
+| Interrupted | `#F0A174` | 8.74:1 | 8.24:1 | 7.51:1 | 6.76:1 |
+| Unknown | `#9C9EA5` | 6.82:1 | 6.43:1 | 5.86:1 | 5.27:1 |
 
-Render every status as a 6 pt colored dot plus the exact text label.
-Use the display status from PROPOSAL Q7. Waiting is reserved pending a
-reliable signal.
+Render every status as a 6 pt colored dot plus the exact text label in the
+status color, with no frame. Use the display status from PROPOSAL Q7. Waiting
+is reserved pending a reliable signal.
 
-- Use egui default fonts. Set the app title to 18 pt, panel headings to 14 pt,
-  body and controls to 13 pt, and secondary metadata and footer to 12 pt.
-  Use default monospace for IDs, paths, and commands.
-- Use 4, 8, 12, and 16 pt spacing. Use 4 pt for inline gaps, 8 pt for row
-  padding, 12 pt for panel padding, and 16 pt between sections.
-- Use 4 pt corner radii and 1 pt borders. Aim for 44 pt two-line session rows.
-  Allow long details to wrap and keep status labels intact.
+- Use egui default fonts (Ubuntu Light, Hack). egui has one weight, so build
+  hierarchy from size and text role: 20 pt for the project and session title,
+  15 pt for section headings, 14 pt for body and controls, 12 pt for metadata
+  and the footer. Use monospace for IDs, paths, counts, clock and token totals.
+- Spacing sits on a 4 pt grid: 4 pt inline gaps, 8 pt between related items,
+  16 pt panel padding, 24 pt between sections. Controls are 28 pt tall.
+- Radii: 6 pt for controls, rows and tree cards, 8 pt for cards and popups.
 
 ## Session list
 
-- Each row has a 2 pt provider accent bar, name and status chip on the first
-  line, then role, model, and last activity on the second line. The group
-  heading gives the provider in text. Use local time for last activity and
-  include the date for activity before today.
-- Group by provider in a fixed order, Claude Code then Codex. Within each
-  group sort by last activity, newest first, with missing times last. Break
-  ties by name and then ID. Include active and historical sessions.
+The list is one tree of all sessions; there is no separate tree tab.
+
+- Each row is 48 pt tall with 12 pt side padding: name and status on the first
+  line, then provider, role, model and last activity in 12 pt secondary text.
+  Use local time for last activity and include the date for activity before
+  today.
+- Top-level sessions sort by last activity, newest first, with missing times
+  last; ties break by name and then ID. Children follow the same order under
+  their parent. Include active and historical sessions.
+- Parent edges come from `parent_id`, plus the starter edge: Codex workers
+  with a task and no parent go under the single Claude session whose role is
+  Orchestrator. Children are indented 16 pt per level (up to four levels)
+  beside a 1 pt hairline. The tree is built from the rows that pass search and
+  filters, so a child whose parent is filtered out or missing is a top-level
+  row, and a parent cycle cannot hide a session.
+- A named subagent reads `Name · role`, for example `Kuhn · reader`.
 - Use case-insensitive substring search across name, ID, role, model, and
-  current task. Show Status, Provider, Model, and Role filters, each defaulting
-  to All. Apply search and filters together.
+  current task. Status, Provider, Model and Role filters sit in one row; an
+  unset filter shows its name in secondary text and means All. Apply search
+  and filters together.
 - Clicking a row opens its details. Keep selection by provider and session ID
   across refreshes, even when a row moves. A hidden selection can stay open
   in details while filters are active.
 
 ## Session details
 
+The pane opens with the session's display name at 20 pt, then its status and
+provider. Fields follow as a two-column list: 144 pt secondary labels, primary
+values. Groups (identity, place, time, tokens, lineage) are separated by 12 pt.
 Use the BRIEF 6.1 field order. Show `n/a` for each missing value, including
 unavailable token fields. Render an actual zero as `0`.
 
@@ -136,7 +164,8 @@ unavailable token fields. Render an actual zero as `0`.
 Copy ID puts the full ID on the clipboard and displays a brief `Copied`
 confirmation. For a Claude session with an ID, show `claude --resume <id>`
 below the fields with a **Copy command** button. The button copies the command
-for use in the user's terminal.
+for use in the user's terminal. For a Codex thread, **Open in Codex** opens
+`codex://threads/<id>` in the Codex desktop app; MAX sends nothing to it.
 
 ## Empty and error states
 
@@ -150,24 +179,21 @@ for use in the user's terminal.
 - With sessions available and no selection, show `Select a session to view
   details` in the right pane.
 
-## Family Tree
+## Overview
 
-```text
-+------------------------------+
-| Director                     |
-| Sonnet        * Running      |
-| Task TASK-004                |
-+------------------------------+
-   |
-   +---+--------------------------+
-       | Backend Worker           |
-       | GPT-6.2-Sol  * Running    |
-       | Task TASK-008             |
-       +--------------------------+
-```
+The total session count at 32 pt opens the page. Below it one 8 pt stacked bar
+shows the status mix, one segment per status in its status color with 2 pt
+gaps, followed by a legend of all eleven statuses with their counts (zero
+counts in secondary text). Under that three cards hold Providers, Tasks and
+Tokens (known values only), plus the PLAN.md status table rows marked done
+when the plan yields them. The content is capped at 960 pt wide.
 
-Use compact surface cards with the same status treatment as the list. Draw
-confirmed parent-to-child links as solid 1 pt orthogonal lines in the
-secondary text color. Place sessions with no known parent or with a parent
-absent from the view at root level. Clicking a node opens the same details
-panel within the tab.
+## Workspace list
+
+With no folder open, MAX shows the saved workspaces in a centered 640 pt
+column: a 20 pt title and one line of secondary text, then one surface card
+with a 52 pt row per folder (folder name over its full path in 12 pt
+monospace). Clicking a row opens it; a quiet Remove sits on the right. A
+missing folder reads `(missing)` and cannot be opened. Below the card sit the
+primary **Open folder...** button and a secondary **Add folder...** button,
+then the list file path in 12 pt secondary text.
