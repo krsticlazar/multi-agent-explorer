@@ -141,6 +141,7 @@ src/ui/{mod,theme,explorer,overview,tree}.rs
 - Later, low priority: the header clock jumps every 5 s with each refresh instead of ticking smoothly.
 
 ## Decisions
+- 2026-12-15: Workspace launcher shipped early at owner request: the app opens on the workspace list, File menu (Open folder, Open recent, Close workspace, Exit), list kept in the OS config dir as workspaces.txt.
 - 2026-12-15: Owner GUI check passed except the 5 s clock jumps (low priority). Billing, Linux and macOS checks are postponed. Workspace launcher is postponed to a later session.
 - 2026-12-13: Plan approved. Unsigned exe is fine (Windows "Run anyway"). The owner will keep MAX updated as Claude/Codex formats change.
 - 2026-12-13: Repo made PUBLIC by owner decision. Codex is out of quota, so coworkers are Claude Sonnet 5.5 (medium) subagents until further notice. GitHub Actions is blocked: "account is locked due to a billing issue" (owner must fix on github.com/settings/billing).

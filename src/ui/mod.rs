@@ -1,4 +1,5 @@
 mod explorer;
+mod launcher;
 mod overview;
 mod theme;
 mod tree;
@@ -34,6 +35,8 @@ enum ScanError {
     Disconnected,
 }
 
+pub use launcher::Launcher;
+
 type Refresh = (Vec<Session>, SystemTime, Option<overview::PlanProgress>);
 
 pub struct App {
@@ -50,8 +53,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(ctx: &egui::Context, root: PathBuf) -> Self {
-        theme::apply(ctx);
+    pub fn new(root: PathBuf) -> Self {
 
         let (scan_tx, scan_rx) = mpsc::channel();
         let (refresh_tx, refreshes) = mpsc::channel();

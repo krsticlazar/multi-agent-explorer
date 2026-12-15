@@ -33,22 +33,8 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
-    let folder = env::args_os()
-        .nth(1)
-        .map(PathBuf::from)
-        .or_else(|| {
-            env::current_dir()
-                .ok()
-                .filter(|path| path.join(".runtime").is_dir() || path.join(".git").exists())
-        })
-        .or_else(|| {
-            rfd::FileDialog::new()
-                .set_can_create_directories(false)
-                .pick_folder()
-        });
-    let Some(folder) = folder else {
-        return Ok(());
-    };
+    // A folder argument opens that dashboard directly; otherwise start on the workspace list.
+    let folder = env::args_os().nth(1).map(PathBuf::from);
 
     eframe::run_native(
         "Multi-Agent Explorer",
@@ -58,7 +44,7 @@ fn main() -> eframe::Result {
                 .with_min_inner_size([680.0, 400.0]),
             ..Default::default()
         },
-        Box::new(move |cc| Ok(Box::new(ui::App::new(&cc.egui_ctx, folder)))),
+        Box::new(move |cc| Ok(Box::new(ui::Launcher::new(&cc.egui_ctx, folder)))),
     )
 }
 

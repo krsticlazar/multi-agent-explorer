@@ -10,7 +10,7 @@ Download the binary for your operating system from [GitHub Releases](https://git
 
 ## Run
 
-Drop the binary into the project folder and start it, pass a folder with `max <folder>`, or choose a folder in the folder picker.
+Start it to get the workspace list: open a folder with File > Open folder..., or reopen one from the list. `max <folder>` opens that dashboard directly. The list is a plain text file in the OS config folder (`%APPDATA%\max\workspaces.txt` on Windows).
 
 ## What MAX reads
 
