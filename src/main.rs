@@ -58,9 +58,10 @@ fn dump(folder: PathBuf) {
         let tokens = &session.tokens;
         let count = |value: Option<u64>| value.map_or_else(|| "-".to_owned(), |n| n.to_string());
         println!(
-            "{:?}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\tinput={} cached={} output={} reasoning={}\t{}",
+            "{:?}\t{}\tparent={}\t{}\t{}\t{}\t{}\t{}\t{}\tinput={} cached={} output={} reasoning={}\t{}",
             session.provider,
             field(Some(&session.id)),
+            field(session.parent_id.as_deref()),
             field(session.name.as_deref()),
             field(session.role.as_deref()),
             field(session.model.as_deref()),

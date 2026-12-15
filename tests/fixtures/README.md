@@ -18,6 +18,7 @@ Codex (`home/.codex`):
 - `sessions/…/rollout-…-3333….jsonl`: ends with `turn_aborted`.
 - `sessions/…/rollout-…-4444….jsonl`: a resumed thread with two completions and growing cumulative tokens.
 - `sessions/…/rollout-…-5555….jsonl`: a subagent source with `parent_thread_id` set to 1111.
+- `sessions/…/rollout-…-6666….jsonl`: an interactive `thread_spawn` subagent of 1111 (Codex 0.175 shape) with a nickname, an `agent_path` and a null `agent_role`.
 - `session_index.jsonl`: thread names.
 
 Starter (`proj/demo/.runtime`):

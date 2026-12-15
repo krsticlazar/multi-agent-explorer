@@ -21,6 +21,8 @@ pub struct Processes {
     pub resume_ids: HashSet<String>,
     pub task_ids: HashSet<String>,
     pub unreadable_exec_cwd: bool,
+    /// Working folders of interactive `codex` terminal sessions (no thread id on their command line).
+    pub interactive_cwds: Vec<PathBuf>,
 }
 
 impl Processes {
@@ -51,6 +53,11 @@ impl Processes {
         for process in targets.into_iter().filter_map(|pid| system.process(pid)) {
             if agent_process(process.name()) {
                 snapshot.add_exec(process.cmd(), process.cwd(), &tasks_root);
+                if interactive_codex(process.name(), process.cmd())
+                    && let Some(cwd) = process.cwd()
+                {
+                    snapshot.interactive_cwds.push(cwd.to_path_buf());
+                }
             }
         }
         snapshot.system = Some(system);
@@ -175,6 +182,21 @@ fn filetime_seconds(filetime: Option<&str>) -> Option<u64> {
     Some(ticks.checked_sub(UNIX_EPOCH_IN_FILETIME_TICKS)? / 10_000_000)
 }
 
+/// The native `codex` binary running the terminal UI. The npm `node` wrapper is skipped so one
+/// session counts once, and server or exec subcommands are not terminal sessions.
+fn interactive_codex(name: &OsStr, args: &[OsString]) -> bool {
+    name.to_str()
+        .is_some_and(|name| matches!(name.to_ascii_lowercase().as_str(), "codex" | "codex.exe"))
+        && !args.iter().skip(1).any(|arg| {
+            arg.to_str().is_some_and(|arg| {
+                matches!(
+                    arg,
+                    "exec" | "app-server" | "exec-server" | "mcp-server" | "mcp"
+                )
+            })
+        })
+}
+
 fn agent_process(name: &OsStr) -> bool {
     name.to_str().is_some_and(|name| {
         matches!(
@@ -277,6 +299,31 @@ fn worktree_list(project_root: &Path, list: &str) -> HashSet<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_terminal_codex_counts_as_interactive() {
+        let args = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
+        assert!(interactive_codex(
+            OsStr::new("codex.exe"),
+            &args(&["codex.exe"])
+        ));
+        assert!(interactive_codex(
+            OsStr::new("codex"),
+            &args(&["codex", "resume"])
+        ));
+        assert!(!interactive_codex(
+            OsStr::new("node.exe"),
+            &args(&["node", "codex.js"])
+        ));
+        assert!(!interactive_codex(
+            OsStr::new("codex.exe"),
+            &args(&["codex", "exec", "-"])
+        ));
+        assert!(!interactive_codex(
+            OsStr::new("codex.exe"),
+            &args(&["codex", "-c", "x", "app-server"])
+        ));
+    }
 
     #[test]
     fn only_old_unlisted_claude_transcripts_count_as_dead() {

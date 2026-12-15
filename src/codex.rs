@@ -203,7 +203,16 @@ impl CodexFile {
                     .or_else(|| string(&spawn["parent_thread_id"]));
                 self.nickname =
                     string(&payload["agent_nickname"]).or_else(|| string(&spawn["agent_nickname"]));
-                self.role = string(&payload["agent_role"]).or_else(|| string(&spawn["agent_role"]));
+                // Newer Codex leaves agent_role null; the spawn label is the agent_path tail.
+                let path = payload["agent_path"]
+                    .as_str()
+                    .or(spawn["agent_path"].as_str());
+                self.role = string(&payload["agent_role"])
+                    .or_else(|| string(&spawn["agent_role"]))
+                    .or_else(|| {
+                        let label = path?.rsplit('/').next()?;
+                        (!label.is_empty()).then(|| label.to_owned())
+                    });
             }
             Some("turn_context") => {
                 if let Some(model) = string(&payload["model"]) {
@@ -415,6 +424,14 @@ mod tests {
             child.session().unwrap().parent_id.as_deref(),
             Some(COMPLETED)
         );
+
+        // Interactive spawn (Codex 0.175 shape): null agent_role, label in agent_path.
+        let spawned = fixture("66666666-6666-4666-8666-666666666666");
+        assert_eq!(spawned.kind(), Some("subagent"));
+        let session = spawned.session().unwrap();
+        assert_eq!(session.parent_id.as_deref(), Some(COMPLETED));
+        assert_eq!(session.name.as_deref(), Some("Sample"));
+        assert_eq!(session.role.as_deref(), Some("sample-reader"));
     }
 
     #[test]

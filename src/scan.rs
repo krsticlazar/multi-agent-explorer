@@ -227,6 +227,28 @@ impl Scanner {
         }
         inherit_parent_process_state(&mut claude);
 
+        // A terminal `codex` shows no thread id, so N such processes in this project mark the
+        // N most recently active top-level interactive threads as alive.
+        // shortcut: assumes the busiest threads are the open ones; match `codex resume <id>` args if that proves wrong
+        let open = processes
+            .interactive_cwds
+            .iter()
+            .filter(|cwd| {
+                cwd.to_str()
+                    .is_some_and(|cwd| matches_root(cwd, &self.roots))
+            })
+            .count();
+        let mut candidates: Vec<_> = codex
+            .values_mut()
+            .filter(|session| {
+                session.parent_id.is_none() && session.proc_state == ProcState::Unknown
+            })
+            .collect();
+        candidates.sort_unstable_by_key(|session| std::cmp::Reverse(session.last_activity));
+        for session in candidates.into_iter().take(open) {
+            session.proc_state = ProcState::Alive;
+        }
+
         for task in &starter.tasks {
             let session = merge_task(&mut codex, task);
             session.proc_state = if session.proc_state == ProcState::Alive
@@ -248,6 +270,7 @@ impl Scanner {
                 }
             };
         }
+        inherit_parent_process_state(&mut codex);
 
         let mut sessions: Vec<_> = claude.into_values().chain(codex.into_values()).collect();
         sessions.sort_unstable_by(|a, b| (a.provider as u8, &a.id).cmp(&(b.provider as u8, &b.id)));
