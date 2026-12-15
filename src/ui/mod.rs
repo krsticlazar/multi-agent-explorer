@@ -24,7 +24,6 @@ use crate::{
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Sessions,
-    FamilyTree,
     Overview,
 }
 
@@ -84,7 +83,6 @@ impl App {
             filters: explorer::Filters::default(),
             tab: if cfg!(debug_assertions) {
                 match std::env::var("MAX_TAB").as_deref() {
-                    Ok("tree") => Tab::FamilyTree,
                     Ok("overview") => Tab::Overview,
                     _ => Tab::Sessions,
                 }
@@ -102,10 +100,10 @@ impl App {
             .into_owned()
     }
 
-    fn header(&self, ui: &mut egui::Ui) {
+    fn header(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             // The project, not the app, is the title: users read it to see which folder is open.
-            let project_width = (ui.available_width() - 180.0).max(0.0);
+            let project_width = (ui.available_width() - 200.0).max(0.0);
             ui.allocate_ui_with_layout(
                 egui::vec2(project_width, ui.spacing().interact_size.y),
                 Layout::left_to_right(Align::Center),
@@ -115,14 +113,6 @@ impl App {
                             .truncate(),
                     )
                     .on_hover_text(self.root.to_string_lossy());
-                    ui.add(
-                        Label::new(
-                            RichText::new(self.root.to_string_lossy())
-                                .monospace()
-                                .weak(),
-                        )
-                        .truncate(),
-                    );
                 },
             );
 
@@ -132,20 +122,35 @@ impl App {
                         localtime::seconds(time, self.utc_offset),
                         self.utc_offset,
                     );
-                    ui.label(RichText::new(clock).monospace().size(12.0));
+                    ui.label(RichText::new(clock).monospace().weak());
                 }
                 if self.scan_error.is_some() {
                     ui.label(RichText::new("Refresh error").color(theme::FAILED));
                 } else if self.last_refresh.is_some() {
-                    ui.label("LIVE");
+                    ui.label("Live");
                     dot(ui, theme::RUNNING);
                 } else {
                     ui.label(RichText::new("Scanning").weak());
                 }
             });
         });
+        ui.add(
+            Label::new(
+                RichText::new(self.root.to_string_lossy())
+                    .monospace()
+                    .size(12.0)
+                    .weak(),
+            )
+            .truncate(),
+        );
+        ui.add_space(f32::from(theme::PANEL));
+        ui.horizontal(|ui| {
+            self.tabs(ui);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| self.counts(ui));
+        });
     }
 
+    /// Right-to-left: the caller lays these out from the right edge.
     fn counts(&self, ui: &mut egui::Ui) {
         let mut counts = [0; 3];
         for session in &self.sessions {
@@ -163,32 +168,44 @@ impl App {
                 value.to_string()
             }
         };
-        ui.horizontal(|ui| {
-            ui.label("Sessions");
-            ui.label(RichText::new(count(self.sessions.len())).strong());
-            for (status, value) in [Status::Running, Status::Idle, Status::Completed]
-                .into_iter()
-                .zip(counts)
-            {
-                ui.add_space(theme::SECTION - theme::INLINE);
-                status_label(ui, status);
-                ui.label(RichText::new(count(value)).strong());
-            }
-        });
+        for (status, value) in [Status::Completed, Status::Idle, Status::Running]
+            .into_iter()
+            .zip(counts.into_iter().rev())
+        {
+            ui.label(RichText::new(count(value)).monospace());
+            ui.label(RichText::new(status.label()).color(theme::status_color(status)));
+            dot(ui, theme::status_color(status));
+            ui.add_space(f32::from(theme::ROW));
+        }
+        ui.label(RichText::new(count(self.sessions.len())).monospace());
+        ui.label(RichText::new("Sessions").weak());
     }
 
     fn tabs(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            for (tab, label) in [
-                (Tab::Sessions, "Sessions"),
-                (Tab::FamilyTree, "Family Tree"),
-                (Tab::Overview, "Overview"),
-            ] {
-                if ui.add(Button::selectable(self.tab == tab, label)).clicked() {
-                    self.tab = tab;
-                }
+        for (tab, label) in [(Tab::Sessions, "Sessions"), (Tab::Overview, "Overview")] {
+            if tab != Tab::Sessions {
+                ui.add_space(f32::from(theme::ROW));
             }
-        });
+            let active = self.tab == tab;
+            let text = if active {
+                RichText::new(label)
+            } else {
+                RichText::new(label).weak()
+            };
+            let response = ui.add(Button::new(text).frame(false));
+            if active {
+                // An underline on the panel edge marks the open tab.
+                let rect = response.rect;
+                let y = rect.bottom() + f32::from(theme::ROW) - 1.0;
+                ui.painter().line_segment(
+                    [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
+                    egui::Stroke::new(2.0, theme::TEXT_PRIMARY),
+                );
+            }
+            if response.clicked() {
+                self.tab = tab;
+            }
+        }
     }
 }
 
@@ -216,26 +233,34 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let strip = egui::Frame::new()
-            .fill(theme::SURFACE)
-            .inner_margin(egui::Margin::symmetric(theme::PANEL, theme::ROW));
         Panel::top("header")
-            .frame(strip)
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::BACKGROUND)
+                    .inner_margin(egui::Margin {
+                        left: theme::PANEL,
+                        right: theme::PANEL,
+                        top: theme::PANEL,
+                        bottom: theme::ROW,
+                    }),
+            )
             .show(ui, |ui| self.header(ui));
-        Panel::top("counts")
-            .frame(strip)
-            .show(ui, |ui| self.counts(ui));
-        Panel::top("tabs").frame(strip).show(ui, |ui| self.tabs(ui));
-        Panel::bottom("footer").frame(strip).show(ui, |ui| {
-            ui.label(
-                RichText::new(format!(
-                    "Local monitoring | Read-only | Refresh {} s",
-                    REFRESH.as_secs()
-                ))
-                .small()
-                .weak(),
-            );
-        });
+        Panel::bottom("footer")
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::BACKGROUND)
+                    .inner_margin(egui::Margin::symmetric(theme::PANEL, theme::ROW)),
+            )
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "Local monitoring · Read-only · Refresh {} s",
+                        REFRESH.as_secs()
+                    ))
+                    .small()
+                    .weak(),
+                );
+            });
 
         let body = egui::Frame::new()
             .fill(theme::BACKGROUND)
@@ -251,21 +276,20 @@ impl eframe::App for App {
             .exact_size(list_width)
             .frame(body)
             .show(ui, |ui| {
-                if self.tab == Tab::Sessions {
-                    explorer::session_list(
-                        ui,
-                        &self.sessions,
-                        &self.root,
-                        self.scan_error.as_ref().map_or(Ok(self.last_refresh), Err),
-                        &mut self.selected,
-                        &mut self.filters,
-                        self.utc_offset,
-                    );
-                } else {
-                    tree::family_tree(ui, &self.sessions, &mut self.selected);
-                }
+                explorer::session_list(
+                    ui,
+                    &self.sessions,
+                    &self.root,
+                    self.scan_error.as_ref().map_or(Ok(self.last_refresh), Err),
+                    &mut self.selected,
+                    &mut self.filters,
+                    self.utc_offset,
+                );
             });
-        CentralPanel::default().frame(body).show(ui, |ui| {
+        let details = egui::Frame::new()
+            .fill(theme::SURFACE)
+            .inner_margin(egui::Margin::symmetric(24, theme::PANEL));
+        CentralPanel::default().frame(details).show(ui, |ui| {
             explorer::session_details(ui, &self.sessions, self.selected.as_ref(), self.utc_offset)
         });
     }

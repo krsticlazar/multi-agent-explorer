@@ -1,18 +1,4 @@
-use eframe::egui::{self, Align, Label, Layout, RichText, ScrollArea};
-
-use crate::{
-    model::{Provider, Session},
-    status::display_status,
-};
-
-use super::{
-    explorer::{Selection, display_name, is_selected, present},
-    status_label, theme,
-};
-
-const CARD: egui::Vec2 = egui::vec2(280.0, 62.0);
-const STEP: f32 = 28.0;
-const GAP: f32 = 8.0;
+use crate::model::{Provider, Session};
 
 #[derive(Debug, PartialEq, Eq)]
 struct Tree {
@@ -22,7 +8,7 @@ struct Tree {
 
 /// Parent edges come only from `parent_id`, plus one starter edge: Codex workers with a
 /// task go under the single Claude session whose role is "Orchestrator".
-fn build_tree(sessions: &[Session]) -> Tree {
+fn build_tree(sessions: &[&Session]) -> Tree {
     let find = |provider, id: &str| {
         sessions
             .iter()
@@ -76,122 +62,21 @@ fn build_tree(sessions: &[Session]) -> Tree {
     tree
 }
 
-/// Depth-first rows as (session index, depth, parent row).
-fn flatten(tree: &Tree) -> Vec<(usize, usize, Option<usize>)> {
+/// Depth-first rows as (session index, depth).
+fn flatten(tree: &Tree) -> Vec<(usize, usize)> {
     let mut rows = Vec::new();
-    let mut stack: Vec<_> = tree.roots.iter().rev().map(|&i| (i, 0, None)).collect();
-    while let Some((i, depth, parent)) = stack.pop() {
-        let row = rows.len();
-        rows.push((i, depth, parent));
-        stack.extend(
-            tree.children[i]
-                .iter()
-                .rev()
-                .map(|&c| (c, depth + 1, Some(row))),
-        );
+    let mut stack: Vec<_> = tree.roots.iter().rev().map(|&i| (i, 0)).collect();
+    while let Some((i, depth)) = stack.pop() {
+        rows.push((i, depth));
+        stack.extend(tree.children[i].iter().rev().map(|&c| (c, depth + 1)));
     }
     rows
 }
 
-pub(super) fn family_tree(
-    ui: &mut egui::Ui,
-    sessions: &[Session],
-    selected: &mut Option<Selection>,
-) {
-    ui.heading("Family Tree");
-    ui.add_space(f32::from(theme::ROW));
-    if sessions.is_empty() {
-        ui.label(RichText::new("No sessions found").weak());
-        return;
-    }
-    let rows = flatten(&build_tree(sessions));
-    let depth = rows.iter().map(|r| r.1).max().unwrap_or(0);
-    let size = egui::vec2(
-        depth as f32 * STEP + CARD.x,
-        rows.len() as f32 * (CARD.y + GAP),
-    );
-    ScrollArea::both()
-        .id_salt("tree_scroll")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            let (area, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-            let rects: Vec<_> = rows
-                .iter()
-                .enumerate()
-                .map(|(n, &(_, d, _))| {
-                    egui::Rect::from_min_size(
-                        area.min + egui::vec2(d as f32 * STEP, n as f32 * (CARD.y + GAP)),
-                        CARD,
-                    )
-                })
-                .collect();
-            let line = egui::Stroke::new(1.0, theme::TEXT_SECONDARY);
-            for (n, &(_, _, parent)) in rows.iter().enumerate() {
-                let Some(p) = parent else { continue };
-                let x = rects[p].left() + STEP / 2.0;
-                let y = rects[n].center().y;
-                let painter = ui.painter();
-                painter.line_segment([egui::pos2(x, rects[p].bottom()), egui::pos2(x, y)], line);
-                painter.line_segment([egui::pos2(x, y), egui::pos2(rects[n].left(), y)], line);
-            }
-            for (&(i, _, _), &rect) in rows.iter().zip(&rects) {
-                if card(
-                    ui,
-                    &sessions[i],
-                    rect,
-                    is_selected(selected.as_ref(), &sessions[i]),
-                ) {
-                    *selected = Some((sessions[i].provider, sessions[i].id.clone()));
-                }
-            }
-        });
-}
-
-fn card(ui: &mut egui::Ui, session: &Session, rect: egui::Rect, selected: bool) -> bool {
-    let name = display_name(session);
-    let id = ui.make_persistent_id(("tree_card", session.provider as u8, &session.id));
-    let response = ui.interact(rect, id, egui::Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, &*name)
-    });
-    let fill = if selected {
-        theme::SELECTED
-    } else if response.hovered() {
-        theme::HOVER
-    } else {
-        theme::SURFACE
-    };
-    ui.painter().rect_filled(rect, theme::RADIUS, fill);
-    ui.painter().rect_stroke(
-        rect,
-        theme::RADIUS,
-        theme::OUTLINE,
-        egui::StrokeKind::Inside,
-    );
-    let mut inner = ui.new_child(
-        egui::UiBuilder::new()
-            .id_salt(id)
-            .max_rect(rect.shrink2(egui::vec2(f32::from(theme::ROW), theme::INLINE))),
-    );
-    inner.spacing_mut().item_spacing.y = 0.0;
-    inner.style_mut().interaction.selectable_labels = false;
-    inner.add(Label::new(RichText::new(&*name).strong()).truncate());
-    let row_height = inner.spacing().interact_size.y;
-    inner.allocate_ui_with_layout(
-        egui::vec2(inner.available_width(), row_height),
-        Layout::right_to_left(Align::Center),
-        |ui| {
-            status_label(ui, display_status(session));
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                let model = present(session.model.as_deref()).unwrap_or("n/a");
-                ui.add(Label::new(RichText::new(model).small().weak()).truncate());
-            });
-        },
-    );
-    if let Some(task) = present(session.task_id.as_deref()) {
-        inner.add(Label::new(RichText::new(format!("Task {task}")).small().weak()).truncate());
-    }
-    ui.interact(rect, id, egui::Sense::click()).clicked()
+/// Session indices in list order with their depth: each session directly follows its parent.
+/// Callers pass only the visible sessions, so a child whose parent is hidden becomes a root.
+pub(super) fn order(sessions: &[&Session]) -> Vec<(usize, usize)> {
+    flatten(&build_tree(sessions))
 }
 
 #[cfg(test)]
@@ -219,6 +104,10 @@ mod tests {
         }
     }
 
+    fn tree(list: &[Session]) -> Tree {
+        build_tree(&list.iter().collect::<Vec<_>>())
+    }
+
     fn orchestrator(id: &str) -> Session {
         Session {
             role: Some("Orchestrator".into()),
@@ -241,7 +130,7 @@ mod tests {
             s(Provider::Codex, "t", None),
             s(Provider::Codex, "c", Some("t")),
         ];
-        let tree = build_tree(&list);
+        let tree = tree(&list);
         assert_eq!(tree.roots, [0, 2]);
         assert_eq!(tree.children[0], [1]);
         assert_eq!(tree.children[2], [3]);
@@ -249,26 +138,26 @@ mod tests {
 
     #[test]
     fn orchestrator_rule_needs_exactly_one() {
-        let one = build_tree(&[
+        let one = tree(&[
             orchestrator("o"),
             worker("w"),
             s(Provider::Codex, "x", None),
         ]);
         assert_eq!(one.children[0], [1]);
         assert_eq!(one.roots, [0, 2]);
-        let two = build_tree(&[orchestrator("o"), orchestrator("p"), worker("w")]);
+        let two = tree(&[orchestrator("o"), orchestrator("p"), worker("w")]);
         assert_eq!(two.roots, [0, 1, 2]);
     }
 
     #[test]
     fn missing_parent_is_root() {
-        let tree = build_tree(&[s(Provider::Claude, "a", Some("gone"))]);
+        let tree = self::tree(&[s(Provider::Claude, "a", Some("gone"))]);
         assert_eq!(tree.roots, [0]);
     }
 
     #[test]
     fn cycles_terminate_and_keep_every_node() {
-        let tree = build_tree(&[
+        let tree = self::tree(&[
             s(Provider::Claude, "a", Some("b")),
             s(Provider::Claude, "b", Some("a")),
             s(Provider::Claude, "c", Some("c")),

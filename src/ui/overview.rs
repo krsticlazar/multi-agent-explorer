@@ -60,81 +60,128 @@ fn parse_plan(text: &str) -> Option<PlanProgress> {
     (total > 0).then_some(PlanProgress { done, total, phase })
 }
 
-fn section(ui: &mut egui::Ui, title: &str) {
-    ui.add_space(theme::SECTION);
-    ui.label(RichText::new(title).strong());
-    ui.add_space(theme::INLINE);
+const STATUSES: [Status; 11] = [
+    Status::Running,
+    Status::Idle,
+    Status::Completed,
+    Status::Waiting,
+    Status::Question,
+    Status::Blocked,
+    Status::Partial,
+    Status::RateLimited,
+    Status::Failed,
+    Status::Interrupted,
+    Status::Unknown,
+];
+
+/// A quiet card: surface fill, hairline, a weak title and label/value lines.
+fn card(ui: &mut egui::Ui, title: &str, lines: &[(&str, String)]) {
+    egui::Frame::new()
+        .fill(theme::SURFACE)
+        .stroke(theme::OUTLINE)
+        .corner_radius(8)
+        .inner_margin(theme::PANEL)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(title).weak());
+            ui.add_space(f32::from(theme::ROW));
+            for (label, value) in lines {
+                ui.horizontal(|ui| {
+                    ui.label(*label);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new(value).monospace());
+                    });
+                });
+            }
+        });
 }
 
-fn line(ui: &mut egui::Ui, label: &str, value: impl Into<String>) {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(label).weak());
-        ui.label(RichText::new(value.into()).strong());
-    });
+/// The status mix as one stacked bar, then a legend with every status and its count.
+fn status_mix(ui: &mut egui::Ui, statuses: &[Status]) {
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 8.0), egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, 4, theme::SELECTED);
+    let mut x = rect.left();
+    for status in STATUSES {
+        let count = statuses.iter().filter(|s| **s == status).count();
+        if count == 0 {
+            continue;
+        }
+        let width = rect.width() * count as f32 / statuses.len() as f32;
+        // A 2 pt gap keeps neighbouring segments apart.
+        let segment = egui::Rect::from_min_max(
+            egui::pos2(x, rect.top()),
+            egui::pos2((x + width - 2.0).max(x + 1.0), rect.bottom()),
+        );
+        painter.rect_filled(segment, 2, theme::status_color(status));
+        x += width;
+    }
+    ui.add_space(f32::from(theme::PANEL));
+    let column = (ui.available_width() / 4.0).floor();
+    for chunk in STATUSES.chunks(4) {
+        ui.horizontal(|ui| {
+            for &status in chunk {
+                let count = statuses.iter().filter(|s| **s == status).count();
+                ui.allocate_ui_with_layout(
+                    egui::vec2(column - ui.spacing().item_spacing.x, 24.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_min_width(ui.available_width());
+                        status_label(ui, status);
+                        let text = RichText::new(count.to_string()).monospace();
+                        ui.label(if count == 0 { text.weak() } else { text });
+                    },
+                );
+            }
+        });
+    }
 }
 
 pub(super) fn overview(ui: &mut egui::Ui, sessions: &[Session], plan: Option<&PlanProgress>) {
-    ui.heading("Overview");
     ScrollArea::vertical()
         .id_salt("overview_scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            line(ui, "Total sessions", sessions.len().to_string());
-
-            section(ui, "Status");
+            ui.set_max_width(960.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(sessions.len().to_string()).size(32.0));
+                ui.label(RichText::new("Total sessions").weak());
+            });
+            ui.add_space(f32::from(theme::PANEL));
             let statuses: Vec<_> = sessions.iter().map(display_status).collect();
-            for status in [
-                Status::Running,
-                Status::Idle,
-                Status::Completed,
-                Status::Waiting,
-                Status::Question,
-                Status::Blocked,
-                Status::Partial,
-                Status::RateLimited,
-                Status::Failed,
-                Status::Interrupted,
-                Status::Unknown,
-            ] {
-                ui.horizontal(|ui| {
-                    status_label(ui, status);
-                    let count = statuses.iter().filter(|s| **s == status).count();
-                    ui.label(RichText::new(count.to_string()).strong());
-                });
-            }
+            status_mix(ui, &statuses);
+            ui.add_space(theme::SECTION);
 
-            section(ui, "Providers");
-            for provider in [Provider::Claude, Provider::Codex] {
-                let count = sessions.iter().filter(|s| s.provider == provider).count();
-                line(ui, provider_name(provider), count.to_string());
-            }
+            let providers: Vec<_> = [Provider::Claude, Provider::Codex]
+                .into_iter()
+                .map(|provider| {
+                    let count = sessions.iter().filter(|s| s.provider == provider).count();
+                    (provider_name(provider), count.to_string())
+                })
+                .collect();
 
-            section(ui, "Tasks");
             let tasks: Vec<_> = sessions.iter().filter(|s| s.task_id.is_some()).collect();
-            for (label, state) in [
+            let task_lines: Vec<_> = [
                 ("Completed", Some(TaskState::Completed)),
                 ("Partial", Some(TaskState::Partial)),
                 ("Blocked", Some(TaskState::Blocked)),
                 ("Question", Some(TaskState::Question)),
                 ("Failed", Some(TaskState::Failed)),
                 ("No report", None),
-            ] {
+            ]
+            .into_iter()
+            .map(|(label, state)| {
                 let count = tasks.iter().filter(|s| s.task_state == state).count();
-                line(ui, label, count.to_string());
-            }
+                (label, count.to_string())
+            })
+            .collect();
 
-            section(ui, "Tokens (known values only)");
             let sum = |field: fn(&Tokens) -> Option<u64>| {
                 sessions
                     .iter()
                     .filter_map(|s| field(&s.tokens))
                     .reduce(u64::saturating_add)
-            };
-            let totals = Tokens {
-                input: sum(|t| t.input),
-                cached_input: None,
-                output: sum(|t| t.output),
-                reasoning: sum(|t| t.reasoning),
             };
             // Cached share uses only sessions where both counts are known.
             let (input, cached) = sessions
@@ -146,21 +193,31 @@ pub(super) fn overview(ui: &mut egui::Ui, sessions: &[Session], plan: Option<&Pl
             let share = (cached * 100 + input / 2)
                 .checked_div(input)
                 .map_or("n/a".to_owned(), |p| format!("{p}%"));
-            line(ui, "Input", token_count(totals.input));
-            line(ui, "Cached share", share);
-            line(ui, "Output", token_count(totals.output));
-            line(ui, "Reasoning", token_count(totals.reasoning));
+            let token_lines = [
+                ("Input", token_count(sum(|t| t.input))),
+                ("Cached share", share),
+                ("Output", token_count(sum(|t| t.output))),
+                ("Reasoning", token_count(sum(|t| t.reasoning))),
+            ];
 
-            if let Some(plan) = plan {
-                // PLAN.md status tables log tasks, not every plan step, so this is shown as
-                // rows marked done rather than as plan progress or a current phase.
-                section(ui, "PLAN.md status table");
-                line(
-                    ui,
-                    "Rows marked done",
-                    format!("{} / {}", plan.done, plan.total),
-                );
-            }
+            ui.columns(3, |columns| {
+                card(&mut columns[0], "Providers", &providers);
+                if let Some(plan) = plan {
+                    // PLAN.md status tables log tasks, not every plan step, so this is shown as
+                    // rows marked done rather than as plan progress or a current phase.
+                    columns[0].add_space(f32::from(theme::PANEL));
+                    card(
+                        &mut columns[0],
+                        "PLAN.md status table",
+                        &[(
+                            "Rows marked done",
+                            format!("{} / {}", plan.done, plan.total),
+                        )],
+                    );
+                }
+                card(&mut columns[1], "Tasks", &task_lines);
+                card(&mut columns[2], "Tokens (known values only)", &token_lines);
+            });
         });
 }
 
