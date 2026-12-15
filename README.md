@@ -1,6 +1,6 @@
 # MAX (Multi-Agent Explorer)
 
-MAX is a read-only desktop monitor for Claude Code and Codex sessions associated with one project folder. It shows session and task status in a Rust and egui application.
+MAX is a small read-only desktop app that shows which Claude Code and Codex agents work in a project folder, how they relate, and what state they are in. It is one portable executable with nothing to install.
 
 ![MAX Sessions tab with a session selected](docs/screenshot.png)
 
@@ -10,7 +10,12 @@ Download the binary for your operating system from [GitHub Releases](https://git
 
 ## Run
 
-Start it to get the workspace list. Click a saved folder to open it, or use **Open folder...** (also in the File menu, next to Open recent, Refresh workspace (F5) and Close workspace). `max <folder>` opens that folder directly. The list is a plain text file in the OS config folder (`%APPDATA%\max\workspaces.txt` on Windows).
+Start MAX and it opens on your workspace list.
+
+- Click a saved folder to open its dashboard, or choose **Open folder...**.
+- The **File** menu has Open folder..., Open recent, Refresh workspace (F5), Close workspace and Exit.
+- `max <folder>` opens that folder directly.
+- The list is a plain text file in the OS config folder (`%APPDATA%\max\workspaces.txt` on Windows), never inside a project.
 
 ![Workspace list](docs/screenshot-launcher.png)
 
