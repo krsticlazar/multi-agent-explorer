@@ -32,6 +32,7 @@ impl Launcher {
     }
 
     fn open(&mut self, folder: PathBuf) {
+        let folder = std::path::absolute(&folder).unwrap_or(folder);
         if !folder.is_dir() {
             self.error = Some(format!("Not a folder: {}", folder.display()));
             return;

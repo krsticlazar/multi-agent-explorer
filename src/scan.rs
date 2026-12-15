@@ -237,7 +237,15 @@ impl Scanner {
             {
                 ProcState::Alive
             } else {
-                processes.codex_state(&session.id, true, None)
+                match processes.codex_state(&session.id, true, None) {
+                    // An exec whose cwd could not be read may be this worker, still thinking.
+                    ProcState::Dead
+                        if processes.unreadable_exec_cwd && task.events_end_nonterminal =>
+                    {
+                        ProcState::Unknown
+                    }
+                    state => state,
+                }
             };
         }
 
@@ -247,11 +255,14 @@ impl Scanner {
     }
 
     fn discover(&mut self, tasks: &[TaskEntry], resume_ids: &HashSet<String>) {
+        // Rebuild from what discovery sees now, so deleted or aged-out files drop out like on a fresh start.
+        let mut old = std::mem::take(&mut self.files);
         if let Some(home) = &self.claude_home {
             for path in claude::transcript_files(home) {
-                self.files
-                    .entry(path.clone())
-                    .or_insert_with(|| Tail::new(Provider::Claude, &path));
+                let tail = old
+                    .remove(&path)
+                    .unwrap_or_else(|| Tail::new(Provider::Claude, &path));
+                self.files.insert(path, tail);
             }
         }
         if let Some(home) = &self.codex_home {
@@ -262,9 +273,10 @@ impl Scanner {
                 .chain(resume_ids.iter().map(String::as_str));
             let historical = ids.filter_map(|id| self.rollouts.find_rollout(id));
             for path in self.rollouts.recent(14).chain(historical) {
-                self.files
-                    .entry(path.clone())
-                    .or_insert_with(|| Tail::new(Provider::Codex, path));
+                let tail = old
+                    .remove(path)
+                    .unwrap_or_else(|| Tail::new(Provider::Codex, path));
+                self.files.insert(path.clone(), tail);
             }
             self.names = codex::thread_names(home);
         }

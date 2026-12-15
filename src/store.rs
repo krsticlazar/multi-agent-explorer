@@ -24,7 +24,8 @@ pub fn file_metadata(root: &Path, path: &Path) -> Option<Metadata> {
     let relative = path.strip_prefix(root).ok()?;
     let mut components = relative.components().peekable();
     let mut checked = root.to_path_buf();
-    if !entry_metadata(&checked)?.is_dir() {
+    // The store root itself may be a link; only entries below it must not be.
+    if !fs::metadata(&checked).ok()?.is_dir() {
         return None;
     }
     while let Some(std::path::Component::Normal(component)) = components.next() {

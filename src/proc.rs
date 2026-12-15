@@ -4,7 +4,8 @@ use crate::{
 };
 use std::{
     collections::HashSet,
-    ffi::OsStr,
+    env,
+    ffi::{OsStr, OsString},
     path::{Component, Path, PathBuf},
     process::Command,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -48,37 +49,40 @@ impl Processes {
         let mut snapshot = Self::default();
         let tasks_root = normalize(&project_root.join(".runtime/tasks"));
         for process in targets.into_iter().filter_map(|pid| system.process(pid)) {
-            if !agent_process(process.name()) {
-                continue;
-            }
-            let args = process.cmd();
-            let Some(exec) = args.iter().skip(1).position(|arg| arg == "exec") else {
-                continue;
-            };
-            let args = &args[exec + 2..];
-            if let Some(id) = args
-                .iter()
-                .skip_while(|arg| *arg != "resume")
-                .skip(1)
-                .filter_map(|arg| arg.to_str())
-                .find(|arg| thread_id(arg))
-            {
-                snapshot.resume_ids.insert(id.to_ascii_lowercase());
-            }
-            let Some(cwd) = process.cwd() else {
-                snapshot.unreadable_exec_cwd = true;
-                continue;
-            };
-            for pair in args.windows(2).take_while(|pair| pair[0] != "--") {
-                if pair[0] == "-o"
-                    && let Some(id) = output_task(cwd, Path::new(&pair[1]), &tasks_root)
-                {
-                    snapshot.task_ids.insert(id);
-                }
+            if agent_process(process.name()) {
+                snapshot.add_exec(process.cmd(), process.cwd(), &tasks_root);
             }
         }
         snapshot.system = Some(system);
         snapshot
+    }
+
+    fn add_exec(&mut self, args: &[OsString], cwd: Option<&Path>, tasks_root: &Path) {
+        // Skip the program itself; the arguments of interest follow `exec`.
+        let Some(exec) = args.iter().skip(1).position(|arg| arg == "exec") else {
+            return;
+        };
+        let args = &args[exec + 2..];
+        if let Some(id) = args
+            .iter()
+            .skip_while(|arg| *arg != "resume")
+            .skip(1)
+            .filter_map(|arg| arg.to_str())
+            .find(|arg| thread_id(arg))
+        {
+            self.resume_ids.insert(id.to_ascii_lowercase());
+        }
+        let Some(cwd) = cwd else {
+            self.unreadable_exec_cwd = true;
+            return;
+        };
+        for pair in args.windows(2).take_while(|pair| pair[0] != "--") {
+            if pair[0] == "-o"
+                && let Some(id) = output_task(cwd, Path::new(&pair[1]), tasks_root)
+            {
+                self.task_ids.insert(id);
+            }
+        }
     }
 
     pub fn claude_state(
@@ -220,18 +224,52 @@ fn normalize(joined: &Path) -> PathBuf {
 }
 
 pub fn worktree_roots(project_root: &Path) -> HashSet<PathBuf> {
-    let mut roots = HashSet::from([project_root.to_path_buf()]);
-    if let Ok(output) = Command::new("git")
+    // Resolve git from PATH ourselves: Windows would otherwise look next to max.exe first.
+    let git = env::var_os("PATH").and_then(|paths| {
+        env::split_paths(&paths)
+            .filter(|dir| dir.is_absolute())
+            .map(|dir| dir.join(format!("git{}", env::consts::EXE_SUFFIX)))
+            .find(|path| path.is_file())
+    });
+    let Some(git) = git else {
+        return HashSet::from([project_root.to_path_buf()]);
+    };
+    let mut command = Command::new(git);
+    command
         .args(["worktree", "list", "--porcelain", "-z"])
-        .current_dir(project_root)
-        .output()
-        && output.status.success()
-        && let Ok(list) = std::str::from_utf8(&output.stdout)
+        .current_dir(project_root);
+    #[cfg(windows)]
     {
-        roots.extend(list.split('\0').filter_map(|field| {
-            let path = Path::new(field.strip_prefix("worktree ")?);
-            path.is_absolute().then(|| path.to_path_buf())
-        }));
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW: the release exe has no console, so git would flash one.
+        command.creation_flags(0x0800_0000);
+    }
+    let list = command
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok());
+    worktree_list(project_root, list.as_deref().unwrap_or_default())
+}
+
+/// Trusts git's worktree list only when the project folder is one of its worktrees,
+/// so a subfolder of a larger repo never pulls in the rest of that repo.
+fn worktree_list(project_root: &Path, list: &str) -> HashSet<PathBuf> {
+    let worktrees: HashSet<PathBuf> = list
+        .split('\0')
+        .filter_map(|field| Some(PathBuf::from(field.strip_prefix("worktree ")?)))
+        .filter(|path| path.is_absolute())
+        .collect();
+    let same = |path: &Path| {
+        path.to_str()
+            .is_some_and(|path| path_within(path, project_root))
+            && project_root
+                .to_str()
+                .is_some_and(|root| path_within(root, path))
+    };
+    let mut roots = HashSet::from([project_root.to_path_buf()]);
+    if worktrees.iter().any(|path| same(path)) {
+        roots.extend(worktrees);
     }
     roots
 }
@@ -281,7 +319,6 @@ mod tests {
             cwd: None,
             status: None,
             name: None,
-            entrypoint: None,
             started_at: None,
         };
         assert_eq!(claude_start_state(&record, 1000), ProcState::Unknown);
@@ -303,5 +340,52 @@ mod tests {
             output_task(Path::new("/demo"), &output.join("../../away"), tasks),
             None
         );
+    }
+
+    #[test]
+    fn exec_arguments_yield_task_and_resume_ids() {
+        let tasks = Path::new("/demo/.runtime/tasks");
+        let args = |line: &str| line.split(' ').map(OsString::from).collect::<Vec<_>>();
+        let mut processes = Processes::default();
+        processes.add_exec(
+            &args("node codex.js exec -o .runtime/tasks/TASK-001/report.md -- -o x/TASK-002/r"),
+            Some(Path::new("/demo")),
+            tasks,
+        );
+        assert_eq!(processes.task_ids, HashSet::from(["TASK-001".to_owned()]));
+        assert!(!processes.unreadable_exec_cwd);
+        processes.add_exec(
+            &args("codex exec resume AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"),
+            None,
+            tasks,
+        );
+        assert!(
+            processes
+                .resume_ids
+                .contains("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+        );
+        assert!(processes.unreadable_exec_cwd);
+        let mut processes = Processes::default();
+        processes.add_exec(&args("exec -o .runtime/tasks/TASK-001/r"), None, tasks);
+        assert!(!processes.unreadable_exec_cwd);
+    }
+
+    #[test]
+    fn worktrees_count_only_when_the_project_is_one_of_them() {
+        let root = std::path::absolute("repo").unwrap();
+        let linked = std::path::absolute("repo-linked").unwrap();
+        let list = format!(
+            "worktree {}\0HEAD x\0\0worktree {}\0HEAD y\0\0",
+            root.display(),
+            linked.display()
+        );
+        let both = HashSet::from([root.clone(), linked.clone()]);
+        assert_eq!(worktree_list(&root, &list), both);
+        assert_eq!(worktree_list(&linked, &list), both);
+        // git prints forward slashes on Windows.
+        assert!(worktree_list(&root, &list.replace('\\', "/")).len() > 1);
+        let child = root.join("app");
+        assert_eq!(worktree_list(&child, &list), HashSet::from([child.clone()]));
+        assert_eq!(worktree_list(&child, ""), HashSet::from([child]));
     }
 }

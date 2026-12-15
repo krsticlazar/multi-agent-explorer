@@ -1,4 +1,6 @@
 use crate::{
+    codex::string,
+    localtime::parse_timestamp,
     model::{ProcState, Provider, Session, Tokens, TurnState},
     store,
 };
@@ -24,19 +26,17 @@ pub fn claude_home() -> Option<PathBuf> {
 #[derive(Debug)]
 pub struct LiveRecord {
     pub pid: u32,
+    #[cfg_attr(not(windows), allow(dead_code))] // Only Windows compares FILETIME start ticks.
     pub proc_start: Option<String>,
     pub session_id: String,
     pub cwd: Option<String>,
     pub status: Option<String>,
     pub name: Option<String>,
-    pub entrypoint: Option<String>,
     pub started_at: Option<SystemTime>,
 }
 
 pub fn read_live(home: &Path) -> Vec<LiveRecord> {
-    if !store::entry_metadata(home).is_some_and(|metadata| metadata.is_dir()) {
-        return Vec::new();
-    }
+    // The store root itself may be a link; only entries below it must not be.
     entries(&home.join("sessions"), false)
         .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
         .filter_map(|path| {
@@ -50,7 +50,6 @@ pub fn read_live(home: &Path) -> Vec<LiveRecord> {
                 cwd: string(&value["cwd"]),
                 status: string(&value["status"]),
                 name: string(&value["name"]),
-                entrypoint: string(&value["entrypoint"]),
                 started_at: live_timestamp(&value["startedAt"]),
             })
         })
@@ -59,9 +58,6 @@ pub fn read_live(home: &Path) -> Vec<LiveRecord> {
 
 pub fn transcript_files(home: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
-    if !store::entry_metadata(home).is_some_and(|metadata| metadata.is_dir()) {
-        return files;
-    }
     for project in entries(&home.join("projects"), true) {
         files.extend(entries(&project, false).filter(|path| is_jsonl(path)));
         for session in entries(&project, true) {
@@ -168,8 +164,13 @@ impl ClaudeFile {
                     _ => TurnState::Unknown,
                 };
             }
-            // A compaction summary is bookkeeping, even though it uses a user row.
-            Some("user") if row["isCompactSummary"].as_bool() != Some(true) => {
+            // Compaction summaries and local slash commands are bookkeeping, even though they use user rows.
+            Some("user")
+                if row["isCompactSummary"].as_bool() != Some(true)
+                    && !message["content"].as_str().is_some_and(|text| {
+                        text.starts_with("<command-name>") || text.starts_with("<local-command-")
+                    }) =>
+            {
                 let interrupted = is_interruption(&message["content"])
                     || content_blocks(message).any(|block| {
                         block["type"].as_str() == Some("text") && is_interruption(&block["text"])
@@ -240,10 +241,6 @@ impl ClaudeFile {
     }
 }
 
-fn string(value: &Value) -> Option<String> {
-    value.as_str().map(str::to_owned)
-}
-
 fn content_blocks(message: &Value) -> impl Iterator<Item = &Value> {
     message["content"].as_array().into_iter().flatten()
 }
@@ -271,90 +268,6 @@ fn live_timestamp(value: &Value) -> Option<SystemTime> {
         };
     }
     parse_timestamp(value.as_str()?)
-}
-
-fn parse_timestamp(value: &str) -> Option<SystemTime> {
-    let (date, time) = value.split_once('T')?;
-    let (year, date) = date.split_once('-')?;
-    let (month, day) = date.split_once('-')?;
-    let year = decimal(year, 4)?;
-    let month = decimal(month, 2)?;
-    let day = decimal(day, 2)?;
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let months = [
-        31,
-        28 + i64::from(leap),
-        31,
-        30,
-        31,
-        30,
-        31,
-        31,
-        30,
-        31,
-        30,
-        31,
-    ];
-    let month_index = usize::try_from(month - 1).ok()?;
-    if !(1..=*months.get(month_index)?).contains(&day) {
-        return None;
-    }
-
-    let (clock, zone) = time.split_at(time.find(['Z', '+', '-'])?);
-    let offset = match zone {
-        "Z" => 0,
-        _ if zone.starts_with('+') => clock_seconds(&zone[1..], false)?,
-        _ if zone.starts_with('-') => -clock_seconds(&zone[1..], false)?,
-        _ => return None,
-    };
-    let (clock, nanos) = if let Some((clock, fraction)) = clock.split_once('.') {
-        if !(1..=9).contains(&fraction.len()) {
-            return None;
-        }
-        let nanos = u32::try_from(decimal(fraction, fraction.len())?).ok()?
-            * 10_u32.pow(9 - u32::try_from(fraction.len()).ok()?);
-        (clock, nanos)
-    } else {
-        (clock, 0)
-    };
-
-    // Count days before this date in the Gregorian calendar.
-    let days_before_year = |year: i64| {
-        let prior = year - 1;
-        365 * prior + prior.div_euclid(4) - prior.div_euclid(100) + prior.div_euclid(400)
-    };
-    let days = days_before_year(year) - days_before_year(1970)
-        + months[..month_index].iter().sum::<i64>()
-        + day
-        - 1;
-    let seconds = days * 86_400 + clock_seconds(clock, true)? - offset;
-    let instant = if seconds < 0 {
-        UNIX_EPOCH.checked_sub(Duration::from_secs(seconds.unsigned_abs()))?
-    } else {
-        UNIX_EPOCH.checked_add(Duration::from_secs(seconds.unsigned_abs()))?
-    };
-    instant.checked_add(Duration::from_nanos(u64::from(nanos)))
-}
-
-fn decimal(value: &str, digits: usize) -> Option<i64> {
-    if value.len() == digits && value.bytes().all(|byte| byte.is_ascii_digit()) {
-        value.parse().ok()
-    } else {
-        None
-    }
-}
-
-fn clock_seconds(value: &str, has_seconds: bool) -> Option<i64> {
-    let (hour, rest) = value.split_once(':')?;
-    let (minute, second) = if has_seconds {
-        let (minute, second) = rest.split_once(':')?;
-        (minute, decimal(second, 2)?)
-    } else {
-        (rest, 0)
-    };
-    let hour = decimal(hour, 2)?;
-    let minute = decimal(minute, 2)?;
-    (hour < 24 && minute < 60 && second < 60).then(|| hour * 3_600 + minute * 60 + second)
 }
 
 pub fn path_within(cwd: &str, root: &Path) -> bool {
@@ -396,6 +309,15 @@ mod tests {
         let mut file = ClaudeFile::default();
         file.feed(r#"{"type":"system","subtype":"turn_duration","sessionId":"session"}"#);
         file.feed(r#"{"type":"user","isCompactSummary":true,"isVisibleInTranscriptOnly":true}"#);
+        assert_eq!(file.session().unwrap().turn_state, TurnState::Done);
+    }
+
+    #[test]
+    fn local_slash_commands_do_not_open_a_turn() {
+        let mut file = ClaudeFile::default();
+        file.feed(r#"{"type":"system","subtype":"turn_duration","sessionId":"session"}"#);
+        file.feed(r#"{"type":"user","message":{"content":"<command-name>/exit</command-name>"}}"#);
+        file.feed(r#"{"type":"user","message":{"content":"<local-command-stdout>x</local-command-stdout>"}}"#);
         assert_eq!(file.session().unwrap().turn_state, TurnState::Done);
     }
 

@@ -3,20 +3,13 @@
     windows_subsystem = "windows"
 )]
 
-#[allow(dead_code)]
 mod claude;
-#[allow(dead_code)]
 mod codex;
 mod localtime;
-#[allow(dead_code)]
 mod model;
-#[allow(dead_code)]
 mod proc;
-#[allow(dead_code)]
 mod scan;
-#[allow(dead_code)]
 mod starter;
-#[allow(dead_code)]
 mod status;
 mod store;
 mod ui;

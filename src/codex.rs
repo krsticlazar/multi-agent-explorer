@@ -1,4 +1,5 @@
 use crate::{
+    localtime::parse_timestamp,
     model::{ProcState, Provider, Session, Tokens, TurnState},
     store,
 };
@@ -8,7 +9,7 @@ use std::{
     env, fs,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::SystemTime,
 };
 
 pub fn codex_home() -> Option<PathBuf> {
@@ -33,7 +34,6 @@ struct RolloutDay {
 impl Rollouts {
     pub fn discover(&mut self, home: &Path) {
         let days: Vec<_> = date_folders(home).collect();
-        let mut changed = days != self.days;
         let mut previous = std::mem::take(&mut self.cached);
         for (i, day) in days.iter().enumerate() {
             let modified = store::entry_metadata(day).and_then(|metadata| metadata.modified().ok());
@@ -44,35 +44,29 @@ impl Rollouts {
                 && cached.modified == modified
             {
                 self.cached.insert(day.clone(), cached);
-            } else {
-                changed = true;
-                if let Some(files) = files_in_day(day) {
-                    self.cached
-                        .insert(day.clone(), RolloutDay { modified, files });
-                }
+            } else if let Some(files) = files_in_day(day) {
+                self.cached
+                    .insert(day.clone(), RolloutDay { modified, files });
             }
         }
         self.days = days;
 
-        // The index answers all historical lookups, including misses, until a directory changes.
-        if changed {
-            let mut by_thread = HashMap::new();
-            for path in self.recent(usize::MAX) {
-                let Some(id) = path
-                    .file_stem()
-                    .and_then(|name| name.to_str())
-                    .and_then(|name| name.strip_prefix("rollout-"))
-                    .and_then(|name| name.get("YYYY-MM-DDTHH-MM-SS".len()..))
-                    .and_then(|name| name.strip_prefix('-'))
-                else {
-                    continue;
-                };
-                by_thread
-                    .entry(id.to_owned())
-                    .or_insert_with(|| path.clone());
-            }
-            self.by_thread = by_thread;
+        let mut by_thread = HashMap::new();
+        for path in self.recent(usize::MAX) {
+            let Some(id) = path
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_prefix("rollout-"))
+                .and_then(|name| name.get("YYYY-MM-DDTHH-MM-SS".len()..))
+                .and_then(|name| name.strip_prefix('-'))
+            else {
+                continue;
+            };
+            by_thread
+                .entry(id.to_owned())
+                .or_insert_with(|| path.clone());
         }
+        self.by_thread = by_thread;
     }
 
     pub fn recent(&self, max_days: usize) -> impl Iterator<Item = &PathBuf> {
@@ -89,10 +83,8 @@ impl Rollouts {
 }
 
 fn date_folders(home: &Path) -> impl Iterator<Item = PathBuf> {
-    store::entry_metadata(home)
-        .filter(|metadata| metadata.is_dir())
-        .map(|_| date_dirs(&home.join("sessions"), 4, 1..=9999))
-        .unwrap_or_default()
+    // The store root itself may be a link; only entries below it must not be.
+    date_dirs(&home.join("sessions"), 4, 1..=9999)
         .into_iter()
         .flat_map(|year| date_dirs(&year, 2, 1..=12))
         .flat_map(|month| date_dirs(&month, 2, 1..=31))
@@ -157,7 +149,7 @@ pub fn thread_names(home: &Path) -> HashMap<String, String> {
         let (Some(id), Some(name), Some(updated)) = (
             row["id"].as_str(),
             row["thread_name"].as_str(),
-            row["updated_at"].as_str().and_then(timestamp),
+            row["updated_at"].as_str().and_then(parse_timestamp),
         ) else {
             continue;
         };
@@ -196,7 +188,7 @@ impl CodexFile {
         let Ok(row) = serde_json::from_str::<Value>(line) else {
             return;
         };
-        if let Some(time) = row["timestamp"].as_str().and_then(timestamp) {
+        if let Some(time) = row["timestamp"].as_str().and_then(parse_timestamp) {
             self.last_activity = Some(time);
         }
         let payload = &row["payload"];
@@ -204,7 +196,7 @@ impl CodexFile {
             Some("session_meta") if payload["id"].as_str().is_some() => {
                 self.id = string(&payload["id"]);
                 self.cwd = string(&payload["cwd"]);
-                self.start = payload["timestamp"].as_str().and_then(timestamp);
+                self.start = payload["timestamp"].as_str().and_then(parse_timestamp);
                 self.kind = Some(session_kind(payload));
                 let spawn = &payload["source"]["subagent"]["thread_spawn"];
                 self.parent_id = string(&payload["parent_thread_id"])
@@ -292,7 +284,7 @@ impl CodexFile {
     }
 }
 
-fn string(value: &Value) -> Option<String> {
+pub fn string(value: &Value) -> Option<String> {
     value.as_str().map(str::to_owned)
 }
 
@@ -347,79 +339,10 @@ fn number(value: &str) -> Option<u32> {
         .then(|| value.parse().ok())?
 }
 
-fn timestamp(value: &str) -> Option<SystemTime> {
-    let (date, clock) = value.split_once('T')?;
-    let (year, date) = date.split_once('-')?;
-    let (month, day) = date.split_once('-')?;
-    let (year, month, day) = (number(year)?, number(month)?, number(day)?);
-    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
-    let month_days = [
-        31,
-        28 + u32::from(leap),
-        31,
-        30,
-        31,
-        30,
-        31,
-        31,
-        30,
-        31,
-        30,
-        31,
-    ];
-    let month_index = month.checked_sub(1)? as usize;
-    if !(1..=*month_days.get(month_index)?).contains(&day) || year == 0 {
-        return None;
-    }
-    let days_before_year = |year: i64| {
-        let previous = year - 1;
-        365 * previous + previous / 4 - previous / 100 + previous / 400
-    };
-    let days = days_before_year(i64::from(year)) - days_before_year(1970)
-        + i64::from(month_days[..month_index].iter().sum::<u32>() + day - 1);
-
-    let (clock, offset) = if let Some(utc) = clock.strip_suffix('Z') {
-        (utc, 0)
-    } else {
-        let sign = clock.find(['+', '-'])?;
-        let (clock, zone) = clock.split_at(sign);
-        let (hours, minutes) = zone[1..].split_once(':')?;
-        let offset = hours_minutes(hours, minutes)?;
-        (
-            clock,
-            if zone.starts_with('-') {
-                -offset
-            } else {
-                offset
-            },
-        )
-    };
-    let (hours, clock) = clock.split_once(':')?;
-    let (minutes, seconds) = clock.split_once(':')?;
-    let (seconds, fraction) = seconds.split_once('.').unwrap_or((seconds, "0"));
-    let seconds = number(seconds)?;
-    if seconds >= 60 || fraction.len() > 9 {
-        return None;
-    }
-    let nanos = number(fraction)? * 10_u32.pow(9 - fraction.len() as u32);
-    let seconds = days * 86_400 + hours_minutes(hours, minutes)? + i64::from(seconds) - offset;
-    if seconds < 0 {
-        UNIX_EPOCH
-            .checked_sub(Duration::from_secs(seconds.unsigned_abs()))?
-            .checked_add(Duration::from_nanos(u64::from(nanos)))
-    } else {
-        UNIX_EPOCH.checked_add(Duration::new(seconds as u64, nanos))
-    }
-}
-
-fn hours_minutes(hours: &str, minutes: &str) -> Option<i64> {
-    let (hours, minutes) = (number(hours)?, number(minutes)?);
-    (hours < 24 && minutes < 60).then(|| i64::from(hours * 3600 + minutes * 60))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, UNIX_EPOCH};
 
     const COMPLETED: &str = "11111111-1111-4111-8111-111111111111";
     const IN_PROGRESS: &str = "22222222-2222-4222-8222-222222222222";
@@ -522,25 +445,6 @@ mod tests {
                 rate_limited: false
             }
         );
-    }
-
-    #[test]
-    fn parses_timestamp_offsets_and_fractional_seconds() {
-        assert_eq!(
-            timestamp("1969-12-31T18:59:59.9999999-05:00"),
-            UNIX_EPOCH.checked_sub(Duration::from_nanos(100))
-        );
-        assert_eq!(
-            timestamp("1970-01-01T01:00:00.02+01:00"),
-            UNIX_EPOCH.checked_add(Duration::from_millis(20))
-        );
-        assert!(timestamp("2026-02-29T12:00:00Z").is_none());
-    }
-
-    #[test]
-    fn oversized_clock_fields_are_rejected_without_overflow() {
-        assert!(timestamp("2026-12-13T4294967295:00:00Z").is_none());
-        assert!(timestamp("2026-12-13T00:00:00+00:4294967295").is_none());
     }
 
     struct TempHome(PathBuf);

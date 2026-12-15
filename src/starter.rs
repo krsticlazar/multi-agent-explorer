@@ -1,5 +1,5 @@
 use crate::{
-    codex::{mentions_limit, usage_tokens},
+    codex::{mentions_limit, string, usage_tokens},
     model::{Provider, Session, TaskState, Tokens, TurnState},
     store,
 };
@@ -16,8 +16,6 @@ pub struct StarterInfo {
 pub struct RoleEntry {
     pub role: String,
     pub name: String,
-    pub model: String,
-    pub effort: String,
     pub session_id: Option<String>,
 }
 
@@ -58,10 +56,7 @@ impl EventAccumulator {
         match event {
             "thread.started" => {
                 if self.thread_id.is_none() {
-                    self.thread_id = value
-                        .get("thread_id")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned);
+                    self.thread_id = string(&value["thread_id"]);
                 }
             }
             "turn.started" => self.turn = TurnState::InProgress,
@@ -139,11 +134,9 @@ impl StarterReader {
             .iter()
             .filter_map(|item| {
                 Some(RoleEntry {
-                    role: string_field(item, "role")?,
-                    name: string_field(item, "name")?,
-                    model: string_field(item, "model")?,
-                    effort: string_field(item, "effort")?,
-                    session_id: item.get("id").and_then(Value::as_str).map(str::to_owned),
+                    role: string(&item["role"])?,
+                    name: string(&item["name"])?,
+                    session_id: string(&item["id"]),
                 })
             })
             .collect();
@@ -250,10 +243,6 @@ fn parse_workers(contents: &str) -> HashMap<String, TaskEntry> {
         );
     }
     workers
-}
-
-fn string_field(value: &Value, field: &str) -> Option<String> {
-    value.get(field).and_then(Value::as_str).map(str::to_owned)
 }
 
 fn nonempty(value: &str) -> Option<String> {
