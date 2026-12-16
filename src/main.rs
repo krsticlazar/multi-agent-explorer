@@ -34,7 +34,11 @@ fn main() -> eframe::Result {
         eframe::NativeOptions {
             viewport: eframe::egui::ViewportBuilder::default()
                 .with_inner_size([960.0, 680.0])
-                .with_min_inner_size([680.0, 400.0]),
+                .with_min_inner_size([680.0, 400.0])
+                .with_icon(
+                    eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
+                        .expect("embedded icon.png is a valid PNG"),
+                ),
             ..Default::default()
         },
         Box::new(move |cc| Ok(Box::new(ui::Launcher::new(&cc.egui_ctx, folder)))),
