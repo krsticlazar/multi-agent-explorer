@@ -146,11 +146,11 @@ Done (2026-12-15, all on main):
 - UI redesign with the unslop skill (graphite theme, status lamps, see docs/DESIGN.md). Sessions and Family Tree merged into one Sessions tab: a filtered list that is already a tree.
 - Smaller default window and File > New window (a second independent process, for two monitors).
 
+Done 2026-12-16 (reviewed, PASS): a parent sorts by the newest activity in its subtree; terminal `codex resume <id>` marks that exact thread alive; worker state decision extracted and tested; header clock ticks every second with "Last refresh" on hover.
+
 Open:
-- A parent with an active subagent sorts by its own last activity, so it may not be on top.
-- Two terminal `codex` sessions in one folder: the "N most recent threads are alive" rule can pick the wrong thread; matching `codex resume <id>` args would fix part of it.
-- Header clock moves in 5 s steps (low priority).
-- No test drives `Scanner::tick` (the Dead to Unknown branch for unreadable exec cwd is untested).
+- Two id-less terminal `codex` sessions (or `resume --last` / by name) in one folder can still be matched to the wrong thread.
+- `Scanner::tick` has no end-to-end test (it needs a live process scan).
 - Linux and macOS builds untested locally; CI and releases blocked until GitHub billing is fixed, then tag `v0.1.0`.
 
 ## Decisions
