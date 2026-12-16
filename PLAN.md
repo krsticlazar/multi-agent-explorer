@@ -151,7 +151,7 @@ Done 2026-12-16 (reviewed, PASS): a parent sorts by the newest activity in its s
 Open:
 - Two id-less terminal `codex` sessions (or `resume --last` / by name) in one folder can still be matched to the wrong thread.
 - `Scanner::tick` has no end-to-end test (it needs a live process scan).
-- v0.1.0 released 2026-12-16 as Windows-only (exe built locally, uploaded with gh, SHA256SUMS.txt). Linux and macOS assets wait for GitHub billing; Actions stays disabled until then (re-enable, then rerun the Release workflow for v0.1.0 or tag v0.1.1).
+- v0.1.1 released 2026-12-16 (app icon embedded via build.rs + winresource, window icon, OpenGL failure message box). v0.1.0 released the same day, also Windows-only (exe built locally, uploaded with gh, SHA256SUMS.txt). Linux and macOS assets wait for GitHub billing; Actions stays disabled until then (re-enable, then rerun the Release workflow for v0.1.0 or tag v0.1.1).
 
 ## Decisions
 - 2026-12-15: Workspace launcher shipped early at owner request: the app opens on the workspace list, File menu (Open folder, Open recent, Close workspace, Exit), list kept in the OS config dir as workspaces.txt.
