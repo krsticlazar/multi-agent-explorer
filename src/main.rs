@@ -29,7 +29,7 @@ fn main() -> eframe::Result {
     // A folder argument opens that dashboard directly; otherwise start on the workspace list.
     let folder = env::args_os().nth(1).map(PathBuf::from);
 
-    eframe::run_native(
+    let result = eframe::run_native(
         "Multi-Agent Explorer",
         eframe::NativeOptions {
             viewport: eframe::egui::ViewportBuilder::default()
@@ -42,7 +42,18 @@ fn main() -> eframe::Result {
             ..Default::default()
         },
         Box::new(move |cc| Ok(Box::new(ui::Launcher::new(&cc.egui_ctx, folder)))),
-    )
+    );
+    // Release builds have no console, so a failed window start would otherwise close silently.
+    if let Err(error) = &result {
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("Multi-Agent Explorer")
+            .set_description(format!(
+                "MAX could not start its window. It needs a graphics driver with OpenGL 2.0 or newer.\n\n{error}"
+            ))
+            .show();
+    }
+    result
 }
 
 // Release builds on Windows have no console (windows_subsystem), so --dump prints nothing there; use a debug build.
