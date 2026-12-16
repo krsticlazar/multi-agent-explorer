@@ -227,9 +227,9 @@ impl Scanner {
         }
         inherit_parent_process_state(&mut claude);
 
-        // A terminal `codex` shows no thread id, so N such processes in this project mark the
-        // N most recently active top-level interactive threads as alive.
-        // shortcut: assumes the busiest threads are the open ones; match `codex resume <id>` args if that proves wrong
+        // A terminal `codex` without `resume <id>` shows no thread id, so N such processes in this
+        // project mark the N most recently active top-level interactive threads as alive.
+        // shortcut: assumes the busiest threads are the open ones; read the thread from the process if that proves wrong
         let open = processes
             .interactive_cwds
             .iter()

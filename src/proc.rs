@@ -21,7 +21,7 @@ pub struct Processes {
     pub resume_ids: HashSet<String>,
     pub task_ids: HashSet<String>,
     pub unreadable_exec_cwd: bool,
-    /// Working folders of interactive `codex` terminal sessions (no thread id on their command line).
+    /// Working folders of interactive `codex` terminal sessions with no `resume <id>` on their command line.
     pub interactive_cwds: Vec<PathBuf>,
 }
 
@@ -53,10 +53,13 @@ impl Processes {
         for process in targets.into_iter().filter_map(|pid| system.process(pid)) {
             if agent_process(process.name()) {
                 snapshot.add_exec(process.cmd(), process.cwd(), &tasks_root);
-                if interactive_codex(process.name(), process.cmd())
-                    && let Some(cwd) = process.cwd()
-                {
-                    snapshot.interactive_cwds.push(cwd.to_path_buf());
+                if interactive_codex(process.name(), process.cmd()) {
+                    // `codex resume <id>` names its thread; only id-less terminals use the N-most-recent rule.
+                    if let Some(id) = resume_id(process.cmd()) {
+                        snapshot.resume_ids.insert(id);
+                    } else if let Some(cwd) = process.cwd() {
+                        snapshot.interactive_cwds.push(cwd.to_path_buf());
+                    }
                 }
             }
         }
@@ -70,14 +73,8 @@ impl Processes {
             return;
         };
         let args = &args[exec + 2..];
-        if let Some(id) = args
-            .iter()
-            .skip_while(|arg| *arg != "resume")
-            .skip(1)
-            .filter_map(|arg| arg.to_str())
-            .find(|arg| thread_id(arg))
-        {
-            self.resume_ids.insert(id.to_ascii_lowercase());
+        if let Some(id) = resume_id(args) {
+            self.resume_ids.insert(id);
         }
         let Some(cwd) = cwd else {
             self.unreadable_exec_cwd = true;
@@ -195,6 +192,17 @@ fn interactive_codex(name: &OsStr, args: &[OsString]) -> bool {
                 )
             })
         })
+}
+
+/// The thread id after a `resume` argument, lowercased. `codex fork <id>` is left out on purpose:
+/// it starts a new thread, so the id names only the source.
+fn resume_id(args: &[OsString]) -> Option<String> {
+    args.iter()
+        .skip_while(|arg| *arg != "resume")
+        .skip(1)
+        .filter_map(|arg| arg.to_str())
+        .find(|arg| thread_id(arg))
+        .map(str::to_ascii_lowercase)
 }
 
 fn agent_process(name: &OsStr) -> bool {
@@ -323,6 +331,20 @@ mod tests {
             OsStr::new("codex.exe"),
             &args(&["codex", "-c", "x", "app-server"])
         ));
+    }
+
+    #[test]
+    fn terminal_resume_args_yield_thread_id() {
+        let args = |line: &str| line.split(' ').map(OsString::from).collect::<Vec<_>>();
+        let id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        assert_eq!(
+            resume_id(&args("resume -c x=1 AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA")).as_deref(),
+            Some(id)
+        );
+        assert_eq!(resume_id(&args("resume --last")), None);
+        assert_eq!(resume_id(&args("resume my-session-name")), None);
+        assert_eq!(resume_id(&args(&format!("fork {id}"))), None);
+        assert_eq!(resume_id(&args(id)), None);
     }
 
     #[test]
