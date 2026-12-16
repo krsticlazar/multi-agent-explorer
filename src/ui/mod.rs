@@ -118,11 +118,12 @@ impl App {
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if let Some(time) = self.last_refresh {
-                    let clock = localtime::clock(
-                        localtime::seconds(time, self.utc_offset),
-                        self.utc_offset,
-                    );
-                    ui.label(RichText::new(clock).monospace().weak());
+                    let clock = |time| {
+                        localtime::clock(localtime::seconds(time, self.utc_offset), self.utc_offset)
+                    };
+                    // The UI repaints every second, so the current time ticks; the scan time is on hover.
+                    ui.label(RichText::new(clock(SystemTime::now())).monospace().weak())
+                        .on_hover_text(format!("Last refresh {}", clock(time)));
                 }
                 if self.scan_error.is_some() {
                     ui.label(RichText::new("Refresh error").color(theme::FAILED));
