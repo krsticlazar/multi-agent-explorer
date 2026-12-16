@@ -251,24 +251,7 @@ impl Scanner {
 
         for task in &starter.tasks {
             let session = merge_task(&mut codex, task);
-            session.proc_state = if session.proc_state == ProcState::Alive
-                || processes.task_ids.contains(&task.task_id)
-                || (processes.unreadable_exec_cwd
-                    && task.events_grew
-                    && task.events_end_nonterminal)
-            {
-                ProcState::Alive
-            } else {
-                match processes.codex_state(&session.id, true, None) {
-                    // An exec whose cwd could not be read may be this worker, still thinking.
-                    ProcState::Dead
-                        if processes.unreadable_exec_cwd && task.events_end_nonterminal =>
-                    {
-                        ProcState::Unknown
-                    }
-                    state => state,
-                }
-            };
+            session.proc_state = worker_state(session.proc_state, &session.id, task, &processes);
         }
         inherit_parent_process_state(&mut codex);
 
@@ -354,6 +337,28 @@ fn merge_task<'a>(sessions: &'a mut HashMap<String, Session>, task: &TaskEntry) 
     session
 }
 
+fn worker_state(
+    current: ProcState,
+    id: &str,
+    task: &TaskEntry,
+    processes: &Processes,
+) -> ProcState {
+    if current == ProcState::Alive
+        || processes.task_ids.contains(&task.task_id)
+        || (processes.unreadable_exec_cwd && task.events_grew && task.events_end_nonterminal)
+    {
+        ProcState::Alive
+    } else {
+        match processes.codex_state(id, true, None) {
+            // An exec whose cwd could not be read may be this worker, still thinking.
+            ProcState::Dead if processes.unreadable_exec_cwd && task.events_end_nonterminal => {
+                ProcState::Unknown
+            }
+            state => state,
+        }
+    }
+}
+
 pub fn run(project_root: PathBuf, tx: Sender<Vec<Session>>, interval: Duration) {
     thread::spawn(move || {
         let mut scanner = Scanner::new(project_root);
@@ -376,6 +381,32 @@ mod tests {
 
     fn fixture_roots() -> HashSet<PathBuf> {
         HashSet::from([PathBuf::from(r"C:\proj\demo")])
+    }
+
+    #[test]
+    fn unreadable_exec_cwd_turns_dead_worker_into_unknown() {
+        let task = TaskEntry {
+            task_id: "TASK-001".into(),
+            events_end_nonterminal: true,
+            ..Default::default()
+        };
+        let mut processes = Processes::default();
+        let state = |processes: &Processes, task: &TaskEntry| {
+            worker_state(ProcState::Unknown, "id", task, processes)
+        };
+        assert_eq!(state(&processes, &task), ProcState::Dead);
+        processes.unreadable_exec_cwd = true;
+        assert_eq!(state(&processes, &task), ProcState::Unknown);
+        let grew = TaskEntry {
+            events_grew: true,
+            ..task.clone()
+        };
+        assert_eq!(state(&processes, &grew), ProcState::Alive);
+        let ended = TaskEntry {
+            events_end_nonterminal: false,
+            ..task
+        };
+        assert_eq!(state(&processes, &ended), ProcState::Dead);
     }
 
     #[test]
