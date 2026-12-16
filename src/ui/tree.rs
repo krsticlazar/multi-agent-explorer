@@ -1,3 +1,6 @@
+use std::cmp::Reverse;
+use std::time::SystemTime;
+
 use crate::model::{Provider, Session};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -75,8 +78,20 @@ fn flatten(tree: &Tree) -> Vec<(usize, usize)> {
 
 /// Session indices in list order with their depth: each session directly follows its parent.
 /// Callers pass only the visible sessions, so a child whose parent is hidden becomes a root.
+/// Top-level rows sort by the newest activity in their whole subtree (stable, so ties keep the
+/// caller's order); children keep the caller's order.
 pub(super) fn order(sessions: &[&Session]) -> Vec<(usize, usize)> {
-    flatten(&build_tree(sessions))
+    let mut tree = build_tree(sessions);
+    fn newest(tree: &Tree, sessions: &[&Session], i: usize) -> Option<SystemTime> {
+        tree.children[i]
+            .iter()
+            .map(|&c| newest(tree, sessions, c))
+            .fold(sessions[i].last_activity, Ord::max)
+    }
+    let mut roots = std::mem::take(&mut tree.roots);
+    roots.sort_by_cached_key(|&i| Reverse(newest(&tree, sessions, i)));
+    tree.roots = roots;
+    flatten(&tree)
 }
 
 #[cfg(test)]
@@ -153,6 +168,31 @@ mod tests {
     fn missing_parent_is_root() {
         let tree = self::tree(&[s(Provider::Claude, "a", Some("gone"))]);
         assert_eq!(tree.roots, [0]);
+    }
+
+    #[test]
+    fn root_with_active_child_sorts_first() {
+        let at = |secs| Some(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs));
+        let list = [
+            Session {
+                last_activity: at(5),
+                ..s(Provider::Claude, "a", None)
+            },
+            Session {
+                last_activity: at(1),
+                ..s(Provider::Claude, "p", None)
+            },
+            Session {
+                last_activity: at(9),
+                ..s(Provider::Claude, "c", Some("p"))
+            },
+            Session {
+                last_activity: at(3),
+                ..s(Provider::Claude, "d", Some("p"))
+            },
+        ];
+        let refs: Vec<_> = list.iter().collect();
+        assert_eq!(order(&refs), [(1, 0), (2, 1), (3, 1), (0, 0)]);
     }
 
     #[test]
