@@ -17,7 +17,6 @@ use super::{
 pub struct PlanProgress {
     pub done: usize,
     pub total: usize,
-    pub phase: Option<String>,
 }
 
 /// Reads `<root>/PLAN.md`. Call from a background thread only.
@@ -27,8 +26,6 @@ pub fn read_plan(root: &Path) -> Option<PlanProgress> {
 
 fn parse_plan(text: &str) -> Option<PlanProgress> {
     let (mut done, mut total) = (0, 0);
-    let mut phase = None;
-    let mut phase_seen = false;
     let mut status_col: Option<usize> = None;
     for line in text.lines().map(str::trim) {
         if !line.starts_with('|') {
@@ -44,20 +41,12 @@ fn parse_plan(text: &str) -> Option<PlanProgress> {
             total += 1;
             if cell.to_ascii_lowercase().starts_with("done") {
                 done += 1;
-            } else if !phase_seen {
-                // The first not-done step names the phase: "4.2 polish" -> "Phase 4".
-                phase = cells[0]
-                    .split_once('.')
-                    .map(|(n, _)| n)
-                    .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
-                    .map(|n| format!("Phase {n}"));
-                phase_seen = true;
             }
         } else {
             status_col = cells.iter().position(|c| c.eq_ignore_ascii_case("status"));
         }
     }
-    (total > 0).then_some(PlanProgress { done, total, phase })
+    (total > 0).then_some(PlanProgress { done, total })
 }
 
 const STATUSES: [Status; 11] = [
@@ -227,24 +216,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_plan_progress_and_current_phase() {
+    fn counts_status_rows_independently_of_step_numbers() {
         let text = "| Step | Task | Status |\n| --- | --- | --- |\n| 3.1 | T1 | done (5 tests) |\n| 4.1 | T2 | Done |\n| 4.2 polish | T3 | running |\n| 5.1 | T4 | todo |\n";
-        assert_eq!(
-            parse_plan(text),
-            Some(PlanProgress {
-                done: 2,
-                total: 4,
-                phase: Some("Phase 4".into())
-            })
-        );
+        assert_eq!(parse_plan(text), Some(PlanProgress { done: 2, total: 4 }));
+        assert_eq!(parse_plan(text), parse_plan(&text.replace("4.2", "99.5")));
         let unnumbered = "| Task | Status |\n| - | - |\n| x | todo |\n";
         assert_eq!(
             parse_plan(unnumbered),
-            Some(PlanProgress {
-                done: 0,
-                total: 1,
-                phase: None
-            })
+            Some(PlanProgress { done: 0, total: 1 })
         );
         assert_eq!(parse_plan("# No tables here"), None);
         assert_eq!(parse_plan("| a | b |\n| - | - |\n| 1 | 2 |"), None);
