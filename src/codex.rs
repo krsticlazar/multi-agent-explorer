@@ -146,24 +146,14 @@ pub fn thread_names(home: &Path) -> HashMap<String, String> {
         let Ok(row) = serde_json::from_slice::<Value>(&line) else {
             continue;
         };
-        let (Some(id), Some(name), Some(updated)) = (
-            row["id"].as_str(),
-            row["thread_name"].as_str(),
-            row["updated_at"].as_str().and_then(parse_timestamp),
-        ) else {
-            continue;
-        };
-        let entry = names
-            .entry(id.to_owned())
-            .or_insert_with(|| (updated, name.to_owned()));
-        if updated >= entry.0 {
-            *entry = (updated, name.to_owned());
+        if let (Some(id), Some(name)) = (row["id"].as_str(), row["thread_name"].as_str())
+            && !id.trim().is_empty()
+            && !name.trim().is_empty()
+        {
+            names.insert(id.to_owned(), name.to_owned());
         }
     }
     names
-        .into_iter()
-        .map(|(id, (_, name))| (id, name))
-        .collect()
 }
 
 #[derive(Default)]
@@ -596,20 +586,23 @@ mod tests {
     }
 
     #[test]
-    fn takes_thread_names_from_the_newest_index_rows() {
+    fn takes_the_last_usable_thread_name() {
         assert!(thread_names(&fixture_home()).contains_key(COMPLETED));
         let home = TempHome::new("index");
         fs::write(
             home.0.join("session_index.jsonl"),
             concat!(
                 "{\"id\":\"test\",\"thread_name\":\"recent\",\"updated_at\":\"2026-12-13T12:00:00.25Z\"}\n",
-                "invalid row\n",
+                "{\"id\":\"other\",\"thread_name\":\"final\"}\n",
+                "{\"id\":\"other\",\"thread_name\":\" \"}\n",
                 "{\"id\":\"test\",\"thread_name\":\"old\",\"updated_at\":\"2026-12-13T13:00:00+01:00\"}\n",
+                "invalid row\n",
             ),
         ).unwrap();
         assert_eq!(
             thread_names(&home.0).get("test").map(String::as_str),
-            Some("recent")
+            Some("old")
         );
+        assert_eq!(thread_names(&home.0)["other"], "final");
     }
 }
