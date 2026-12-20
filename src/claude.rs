@@ -5,7 +5,7 @@ use crate::{
     store,
 };
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{env, fs};
@@ -107,7 +107,7 @@ pub struct ClaudeFile {
     first_timestamp: Option<SystemTime>,
     last_timestamp: Option<SystemTime>,
     tokens: Tokens,
-    counted_messages: HashSet<String>,
+    counted_messages: HashMap<String, [Option<u64>; 4]>,
     turn_state: TurnState,
     handed_back: bool,
 }
@@ -208,17 +208,24 @@ impl ClaudeFile {
         let read = usage["cache_read_input_tokens"].as_u64();
         let creation = usage["cache_creation_input_tokens"].as_u64();
         let output = usage["output_tokens"].as_u64();
-        if [input, read, creation, output].iter().all(Option::is_none)
-            || !self.counted_messages.insert(id.to_owned())
-        {
+        let counts = [input, read, creation, output];
+        if counts.iter().all(Option::is_none) {
             return;
         }
-        for cached in [read, creation] {
-            add_tokens(&mut self.tokens.cached_input, cached);
-            add_tokens(&mut self.tokens.input, cached);
+        let previous = self.counted_messages.entry(id.to_owned()).or_default();
+        for (i, value) in counts.into_iter().enumerate() {
+            if let Some(value) = value {
+                let old = previous[i].replace(value).unwrap_or(0);
+                if i == 3 {
+                    adjust(&mut self.tokens.output, old, value);
+                } else {
+                    adjust(&mut self.tokens.input, old, value);
+                    if i != 0 {
+                        adjust(&mut self.tokens.cached_input, old, value);
+                    }
+                }
+            }
         }
-        add_tokens(&mut self.tokens.input, input);
-        add_tokens(&mut self.tokens.output, output);
     }
 
     pub fn cwd(&self) -> Option<&str> {
@@ -263,10 +270,8 @@ fn is_interruption(value: &Value) -> bool {
     )
 }
 
-fn add_tokens(total: &mut Option<u64>, amount: Option<u64>) {
-    if let Some(amount) = amount {
-        *total = Some(total.unwrap_or(0).saturating_add(amount));
-    }
+fn adjust(total: &mut Option<u64>, old: u64, new: u64) {
+    *total = Some(total.unwrap_or(0).saturating_sub(old).saturating_add(new));
 }
 
 fn live_timestamp(value: &Value) -> Option<SystemTime> {
@@ -314,6 +319,23 @@ fn path_components(path: &Path) -> Vec<Component<'_>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partial_usage_is_corrected_per_message() {
+        let mut file = ClaudeFile::default();
+        for row in [
+            r#"{"id":"a","usage":{"input_tokens":3,"cache_read_input_tokens":2}}"#,
+            r#"{"id":"b","usage":{"input_tokens":1,"output_tokens":5}}"#,
+            r#"{"id":"a","usage":{"output_tokens":9}}"#,
+            r#"{"id":"a","usage":{"output_tokens":9}}"#,
+            r#"{"id":"a","usage":{"output_tokens":4,"cache_read_input_tokens":0,"cache_creation_input_tokens":1}}"#,
+        ] {
+            file.add_usage(&serde_json::from_str(row).unwrap());
+        }
+        assert_eq!(file.tokens.output, Some(9));
+        assert_eq!(file.tokens.input, Some(5));
+        assert_eq!(file.tokens.cached_input, Some(1));
+    }
 
     #[test]
     fn compaction_summary_does_not_open_a_turn() {

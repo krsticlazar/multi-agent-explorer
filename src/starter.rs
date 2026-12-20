@@ -28,6 +28,8 @@ pub struct TaskEntry {
     pub workdir: String,
     pub thread_id: Option<String>,
     pub task_state: Option<TaskState>,
+    pub turn_id: Option<String>,
+    pub turn_time: Option<SystemTime>,
     pub last_line_turn: TurnState,
     pub tokens: Tokens,
     pub events_grew: bool,
@@ -39,6 +41,8 @@ pub struct TaskEntry {
 struct EventAccumulator {
     thread_id: Option<String>,
     turn: TurnState,
+    turn_id: Option<String>,
+    turn_time: Option<SystemTime>,
     tokens: Tokens,
     ends_nonterminal: bool,
 }
@@ -52,6 +56,10 @@ impl EventAccumulator {
         let Some(event) = value["type"].as_str() else {
             return;
         };
+        let id = string(&value["turn_id"]).or_else(|| string(&value["turn"]["id"]));
+        let time = value["timestamp"]
+            .as_str()
+            .and_then(crate::localtime::parse_timestamp);
         self.ends_nonterminal = !matches!(event, "turn.completed" | "turn.failed");
         match event {
             "thread.started" => {
@@ -59,8 +67,23 @@ impl EventAccumulator {
                     self.thread_id = string(&value["thread_id"]);
                 }
             }
-            "turn.started" => self.turn = TurnState::InProgress,
+            "turn.started" => {
+                self.turn_id = id;
+                self.turn_time = time;
+                self.turn = TurnState::InProgress;
+                self.tokens = Tokens::default();
+            }
             "turn.completed" | "turn.failed" => {
+                if let Some(id) = id {
+                    if self.turn == TurnState::InProgress
+                        && self.turn_id.as_ref().is_some_and(|current| current != &id)
+                    {
+                        self.ends_nonterminal = true;
+                        return;
+                    }
+                    self.turn_id = Some(id);
+                }
+                self.turn_time = time;
                 self.turn = if event == "turn.completed" {
                     TurnState::Done
                 } else {
@@ -68,10 +91,7 @@ impl EventAccumulator {
                         rate_limited: mentions_limit(&value),
                     }
                 };
-                let usage = usage_tokens(&value["usage"]);
-                if usage.has_counts() {
-                    self.tokens = usage;
-                }
+                self.tokens = usage_tokens(&value["usage"]);
             }
             _ => {}
         }
@@ -234,6 +254,8 @@ impl StarterReader {
                 if let Some(thread_id) = &accumulator.thread_id {
                     task.thread_id = Some(thread_id.clone());
                 }
+                task.turn_id.clone_from(&accumulator.turn_id);
+                task.turn_time = accumulator.turn_time;
                 task.last_line_turn = accumulator.turn;
                 task.tokens = accumulator.tokens.clone();
                 task.events_end_nonterminal = accumulator.ends_nonterminal;

@@ -186,6 +186,15 @@ impl Names {
 }
 
 #[derive(Default)]
+pub struct Attempt {
+    pub id: Option<String>,
+    pub started: Option<SystemTime>,
+    pub updated: Option<SystemTime>,
+    pub prior_usage: bool,
+    pub usage_id: Option<String>,
+}
+
+#[derive(Default)]
 pub struct CodexFile {
     id: Option<String>,
     cwd: Option<String>,
@@ -199,7 +208,7 @@ pub struct CodexFile {
     effort: Option<String>,
     git_branch: Option<String>,
     tokens: Tokens,
-    turn_id: Option<String>,
+    pub attempt: Attempt,
     turn_state: TurnState,
 }
 
@@ -208,7 +217,8 @@ impl CodexFile {
         let Ok(row) = serde_json::from_str::<Value>(line) else {
             return;
         };
-        if let Some(time) = row["timestamp"].as_str().and_then(parse_timestamp) {
+        let timestamp = row["timestamp"].as_str().and_then(parse_timestamp);
+        if let Some(time) = timestamp {
             self.last_activity = Some(time);
         }
         let payload = &row["payload"];
@@ -241,12 +251,12 @@ impl CodexFile {
                     self.effort = string(&payload["effort"]);
                 }
             }
-            Some("event_msg") => self.event(payload["type"].as_str(), payload),
-            event => self.event(event, payload),
+            Some("event_msg") => self.event(payload["type"].as_str(), payload, timestamp),
+            event => self.event(event, payload, timestamp),
         }
     }
 
-    fn event(&mut self, event: Option<&str>, payload: &Value) {
+    fn event(&mut self, event: Option<&str>, payload: &Value, timestamp: Option<SystemTime>) {
         let turn_id = payload["turn_id"].as_str();
         let state = match event {
             Some("thread_settings_applied") => {
@@ -261,15 +271,26 @@ impl CodexFile {
                 return;
             }
             Some("token_count") => {
+                if turn_id
+                    .zip(self.attempt.id.as_deref())
+                    .is_some_and(|(a, b)| a != b)
+                {
+                    return;
+                }
                 let usage = &payload["info"]["total_token_usage"];
                 let tokens = usage_tokens(usage);
                 if tokens.has_counts() {
                     self.tokens = tokens;
+                    self.attempt.prior_usage = false;
+                    self.attempt.usage_id = turn_id.map(str::to_owned);
                 }
                 return;
             }
             Some("task_started") => {
-                self.turn_id = turn_id.map(str::to_owned);
+                self.attempt.started = timestamp;
+                self.attempt.updated = timestamp;
+                self.attempt.prior_usage = self.tokens.has_counts();
+                self.attempt.id = turn_id.map(str::to_owned);
                 self.turn_state = TurnState::InProgress;
                 return;
             }
@@ -285,14 +306,15 @@ impl CodexFile {
             _ => return,
         };
         // An explicit ID for an older turn cannot close the current one.
-        if let (Some(current), Some(event)) = (self.turn_id.as_deref(), turn_id)
+        if let (Some(current), Some(event)) = (self.attempt.id.as_deref(), turn_id)
             && current != event
         {
             return;
         }
         if let Some(id) = turn_id {
-            self.turn_id = Some(id.to_owned());
+            self.attempt.id = Some(id.to_owned());
         }
+        self.attempt.updated = timestamp.or(self.attempt.updated);
         self.turn_state = state;
     }
 

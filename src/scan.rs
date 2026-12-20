@@ -180,6 +180,7 @@ impl Scanner {
         let mut pending = Vec::new();
         let mut codex = HashMap::new();
         let mut cli = HashSet::new();
+        let mut attempts = HashMap::new();
         for (path, tail) in &mut self.files {
             let home = match tail.transcript {
                 Transcript::Claude(_) => self.claude_home.as_deref(),
@@ -212,9 +213,11 @@ impl Scanner {
                     if let Some(name) = self.names.entries.get(&session.id) {
                         session.name.get_or_insert_with(|| name.clone());
                     }
-                    if matches!(&tail.transcript, Transcript::Codex(file) if file.kind()==Some("cli"))
-                    {
-                        cli.insert(session.id.clone());
+                    if let Transcript::Codex(file) = &tail.transcript {
+                        if file.kind() == Some("cli") {
+                            cli.insert(session.id.clone());
+                        }
+                        attempts.insert(session.id.clone(), &file.attempt);
                     }
                     codex.insert(session.id.clone(), session);
                 }
@@ -266,7 +269,11 @@ impl Scanner {
         inherit_parent_process_state(&mut claude);
 
         for task in &starter.tasks {
-            merge_task(&mut codex, task);
+            let attempt = task
+                .thread_id
+                .as_ref()
+                .and_then(|id| attempts.get(id).copied());
+            merge_task(&mut codex, task, attempt);
         }
         for session in codex.values_mut() {
             session.proc_state = processes.codex_state(
@@ -381,7 +388,11 @@ fn matches_root(cwd: &str, roots: &HashSet<PathBuf>) -> bool {
     roots.iter().any(|root| path_within(cwd, root))
 }
 
-fn merge_task<'a>(sessions: &'a mut HashMap<String, Session>, task: &TaskEntry) -> &'a mut Session {
+fn merge_task<'a>(
+    sessions: &'a mut HashMap<String, Session>,
+    task: &TaskEntry,
+    attempt: Option<&codex::Attempt>,
+) -> &'a mut Session {
     let fallback = task.session();
     let session = match sessions.entry(fallback.id.clone()) {
         std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
@@ -391,20 +402,70 @@ fn merge_task<'a>(sessions: &'a mut HashMap<String, Session>, task: &TaskEntry) 
     if fallback.role.is_some() {
         session.role = fallback.role;
     }
-    session.task_state = fallback.task_state;
+
     if session.model.is_none() {
         session.model = fallback.model;
     }
     if session.effort.is_none() {
         session.effort = fallback.effort;
     }
-    if matches!(fallback.turn_state, TurnState::Failed { .. })
-        && !matches!(session.turn_state, TurnState::Failed { rate_limited: true })
+    let ids = attempt
+        .and_then(|a| a.id.as_ref())
+        .zip(task.turn_id.as_ref());
+    let same = ids.is_some_and(|(a, b)| a == b);
+    let different = ids.is_some() && !same;
+    let event = task.turn_time.or(task.events_modified);
+    let started = attempt.and_then(|a| a.started);
+    let updated = attempt.and_then(|a| a.updated).or(session.last_activity);
+    // A copied log's mtime alone cannot establish a different attempt as newer.
+    let newer = task
+        .turn_time
+        .or_else(|| (!different).then_some(task.events_modified).flatten())
+        .zip(updated)
+        .is_some_and(|(t, r)| t > r);
+    let stale = !same && (different && !newer || event.zip(started).is_some_and(|(t, r)| t < r));
+    if stale {
+        session.task_state = None;
+        return session;
+    }
+    session.task_state = fallback.task_state;
+    let terminal = matches!(
+        fallback.turn_state,
+        TurnState::Done | TurnState::Failed { .. }
+    );
+    let closes = terminal && session.turn_state == TurnState::InProgress && (same || newer);
+    let older = task.turn_time.zip(updated).is_some_and(|(t, r)| t < r);
+    let same_failure = same
+        && matches!(fallback.turn_state, TurnState::Failed { .. })
+        && (!older
+            || matches!(
+                fallback.turn_state,
+                TurnState::Failed { rate_limited: true }
+            ));
+    let keep_limit = same && matches!(session.turn_state, TurnState::Failed { rate_limited: true });
+    if !keep_limit
+        && (session.turn_state == TurnState::Unknown
+            || closes
+            || same_failure
+            || (newer
+                && fallback.turn_state != TurnState::Unknown
+                && (!same || terminal)
+                && (different || task.turn_time.is_some())))
     {
         session.turn_state = fallback.turn_state;
+        session.last_activity = session.last_activity.max(event);
     }
-    if !session.tokens.has_counts() {
-        session.tokens = fallback.tokens;
+    // Both sources report cumulative totals. Do not mix an earlier rollout
+    // snapshot with the current attempt's completion.
+    if same
+        && terminal
+        && attempt.is_some_and(|a| !a.prior_usage && (a.usage_id.is_none() || a.usage_id == a.id))
+    {
+        let t = &mut session.tokens;
+        t.input = t.input.or(fallback.tokens.input);
+        t.cached_input = t.cached_input.or(fallback.tokens.cached_input);
+        t.output = t.output.or(fallback.tokens.output);
+        t.reasoning = t.reasoning.or(fallback.tokens.reasoning);
     }
     session
 }
@@ -720,12 +781,12 @@ mod tests {
             .update(&home, rollout, &fixture_roots())
             .unwrap();
         let mut sessions = HashMap::from([(session.id.clone(), session)]);
-        let merged = merge_task(&mut sessions, task);
+        let merged = merge_task(&mut sessions, task, None);
         assert_eq!(merged.id, id);
         assert_eq!(merged.role.as_deref(), Some("Worker A"));
         assert_eq!(merged.task_id.as_deref(), Some("TASK-001"));
         assert_eq!(merged.task_state, task.task_state);
-        let fallback = merge_task(&mut sessions, &starter.tasks[1]);
+        let fallback = merge_task(&mut sessions, &starter.tasks[1], None);
         assert_eq!(fallback.turn_state, starter.tasks[1].last_line_turn);
     }
 
@@ -779,11 +840,119 @@ mod tests {
     }
 
     #[test]
+    fn resumed_totals_require_a_current_snapshot() {
+        let root = std::env::temp_dir().join(format!("max-usage-{}", std::process::id()));
+        let dir = root.join(".runtime/tasks/TASK-001");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("events.jsonl"),concat!(
+            "{\"type\":\"thread.started\",\"thread_id\":\"12345678-1234-4234-8234-123456789012\"}\n",
+            "{\"type\":\"turn.started\",\"turn_id\":\"second\"}\n",
+            "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":8,\"output_tokens\":9}}\n")).unwrap();
+        let info = StarterReader::default().read(&root);
+        fs::remove_dir_all(root).unwrap();
+        let task = &info.tasks[0];
+        let mut file = CodexFile::default();
+        file.feed(
+            r#"{"type":"session_meta","payload":{"id":"12345678-1234-4234-8234-123456789012"}}"#,
+        );
+        file.feed(r#"{"type":"task_started","payload":{"turn_id":"first"}}"#);
+        file.feed(
+            r#"{"type":"token_count","payload":{"info":{"total_token_usage":{"input_tokens":2}}}}"#,
+        );
+        file.feed(r#"{"type":"task_started","payload":{"turn_id":"second"}}"#);
+        let counts = |file: &CodexFile| {
+            let session = file.session().unwrap();
+            let mut rows = HashMap::from([(session.id.clone(), session)]);
+            let s = merge_task(&mut rows, task, Some(&file.attempt));
+            (s.tokens.input, s.tokens.output)
+        };
+        assert_eq!(counts(&file), (Some(2), None));
+        file.feed(
+            r#"{"type":"token_count","payload":{"info":{"total_token_usage":{"input_tokens":7}}}}"#,
+        );
+        assert_eq!(counts(&file), (Some(7), Some(9)));
+        file.feed(r#"{"type":"task_started","payload":{}}"#);
+        file.feed(r#"{"type":"token_count","payload":{"turn_id":"first","info":{"total_token_usage":{"input_tokens":2}}}}"#);
+        file.feed(r#"{"type":"task_complete","payload":{"turn_id":"second"}}"#);
+        assert_eq!(counts(&file), (Some(2), None));
+    }
+
+    #[test]
+    fn explicit_attempts_require_lifecycle_order() {
+        let mut file = CodexFile::default();
+        file.feed(r#"{"type":"session_meta","payload":{"id":"s"}}"#);
+        file.feed(r#"{"type":"task_started","timestamp":"2026-01-01T10:00:00Z","payload":{"turn_id":"two"}}"#);
+        file.feed(r#"{"type":"task_complete","timestamp":"2026-01-01T10:01:00Z","payload":{"turn_id":"two"}}"#);
+        let mut rows = HashMap::from([("s".into(), file.session().unwrap())]);
+        let mut task = TaskEntry {
+            thread_id: Some("s".into()),
+            turn_id: Some("one".into()),
+            last_line_turn: TurnState::Failed { rate_limited: true },
+            events_modified: Some(SystemTime::now()),
+            ..Default::default()
+        };
+        assert_eq!(
+            merge_task(&mut rows, &task, Some(&file.attempt)).turn_state,
+            TurnState::Done
+        );
+        task.turn_time = crate::localtime::parse_timestamp("2026-01-01T10:02:00Z");
+        assert_eq!(
+            merge_task(&mut rows, &task, Some(&file.attempt)).turn_state,
+            task.last_line_turn
+        );
+    }
+
+    #[test]
+    fn stale_failure_cannot_override_retry_and_new_completion_closes_turn() {
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(100);
+        let mut task = TaskEntry {
+            task_id: "TASK-001".into(),
+            thread_id: Some("id".into()),
+            events_modified: Some(time),
+            last_line_turn: TurnState::Failed { rate_limited: true },
+            task_state: Some(crate::model::TaskState::Failed),
+            ..Default::default()
+        };
+        let mut rows = HashMap::from([(
+            "id".into(),
+            Session {
+                turn_state: TurnState::Done,
+                last_activity: Some(time + Duration::from_secs(1)),
+                proc_state: ProcState::Dead,
+                ..task.session()
+            },
+        )]);
+        let attempt = codex::Attempt {
+            id: Some("retry".into()),
+            started: Some(time + Duration::from_secs(1)),
+            ..Default::default()
+        };
+        let row = merge_task(&mut rows, &task, Some(&attempt));
+        assert_eq!(
+            crate::status::display_status(row),
+            crate::model::Status::Completed
+        );
+        row.turn_state = TurnState::InProgress;
+        task.task_state = None;
+        task.last_line_turn = TurnState::Done;
+        task.events_modified = Some(time + Duration::from_secs(2));
+        assert_eq!(
+            merge_task(&mut rows, &task, Some(&attempt)).turn_state,
+            TurnState::Done
+        );
+    }
+
+    #[test]
     fn starter_failure_preserves_rate_limit_precedence_and_fills_only_missing_usage() {
         let fixtures = Path::new(FIXTURES);
         let starter = StarterReader::default().read(&fixtures.join("proj/demo"));
         let mut task = starter.tasks[0].clone();
         task.last_line_turn = starter.tasks[1].last_line_turn;
+        task.turn_id = Some("first".into());
+        let mut attempt = codex::Attempt {
+            id: task.turn_id.clone(),
+            ..Default::default()
+        };
         let id = task.thread_id.as_ref().unwrap();
         let rollout = Session {
             turn_state: TurnState::Done,
@@ -791,7 +960,7 @@ mod tests {
             ..task.session()
         };
         let mut sessions = HashMap::from([(id.clone(), rollout)]);
-        let merged = merge_task(&mut sessions, &task);
+        let merged = merge_task(&mut sessions, &task, Some(&attempt));
         assert_eq!(merged.turn_state, TurnState::Failed { rate_limited: true });
         assert_eq!(merged.tokens.input, Some(12));
 
@@ -799,8 +968,32 @@ mod tests {
         task.last_line_turn = TurnState::Failed {
             rate_limited: false,
         };
-        let merged = merge_task(&mut sessions, &task);
+        let merged = merge_task(&mut sessions, &task, Some(&attempt));
         assert_eq!(merged.turn_state, TurnState::Failed { rate_limited: true });
         assert_eq!(merged.tokens.input, Some(99));
+        merged.tokens.input = Some(0);
+        merged.tokens.output = None;
+        task.tokens.output = Some(8);
+        let merged = merge_task(&mut sessions, &task, Some(&attempt));
+        assert_eq!(
+            (merged.tokens.input, merged.tokens.output),
+            (Some(0), Some(8))
+        );
+        merged.tokens.output = None;
+        attempt.prior_usage = true;
+        assert_eq!(
+            merge_task(&mut sessions, &task, Some(&attempt))
+                .tokens
+                .output,
+            None
+        );
+        attempt.prior_usage = false;
+        task.turn_id = Some("old".into());
+        assert_eq!(
+            merge_task(&mut sessions, &task, Some(&attempt))
+                .tokens
+                .output,
+            None
+        );
     }
 }
