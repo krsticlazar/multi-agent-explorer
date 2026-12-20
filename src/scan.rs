@@ -364,7 +364,12 @@ impl Scanner {
                 .unwrap();
             session.proc_state = worker_state(session.proc_state, task, processes);
         }
-        match_terminals(&mut codex, &cli, &processes.interactive_cwds);
+        match_terminals(
+            &mut codex,
+            &cli,
+            &processes.interactive_cwds,
+            &self.names.entries,
+        );
         inherit_parent_process_state(&mut codex);
         expire_silent(&mut codex, processes.sampled());
 
@@ -597,34 +602,51 @@ fn merge_task<'a>(
 fn match_terminals(
     sessions: &mut HashMap<String, Session>,
     cli: &HashSet<String>,
-    cwds: &[PathBuf],
+    cwds: &[(PathBuf, Option<String>)],
+    names: &HashMap<String, String>,
 ) {
-    // A terminal shows no thread id, so N terminals in one folder claim its N newest CLI threads.
+    let eligible = |s: &Session, dir: &Path| {
+        cli.contains(&s.id)
+            && s.parent_id.is_none()
+            && s.cwd
+                .as_deref()
+                .zip(dir.to_str())
+                .is_some_and(|(cwd, path)| {
+                    path_within(cwd, dir) && path_within(path, Path::new(cwd))
+                })
+    };
     let mut terminals: HashMap<&Path, usize> = HashMap::new();
-    for dir in cwds {
+    for (dir, name) in cwds {
+        if let Some(name) = name {
+            let mut matches = names.iter().filter(|(_, value)| *value == name);
+            if let Some((id, _)) = matches.next()
+                && matches.next().is_none()
+                && let Some(session) = sessions.get_mut(id)
+                && eligible(session, dir)
+                && session.proc_state != ProcState::Dead
+            {
+                session.proc_state = ProcState::Alive;
+                continue;
+            }
+        }
         *terminals.entry(dir.as_path()).or_default() += 1;
     }
+    // Unresolved terminals claim their folder's newest remaining CLI threads.
     for (dir, open) in terminals {
-        let Some(path) = dir.to_str() else { continue };
         let mut candidates: Vec<_> = sessions
             .values_mut()
-            .filter(|s| {
-                cli.contains(&s.id)
-                    && s.parent_id.is_none()
-                    && s.proc_state == ProcState::Unknown
-                    && s.cwd.as_deref().is_some_and(|cwd| {
-                        path_within(cwd, dir) && path_within(path, Path::new(cwd))
-                    })
-            })
+            .filter(|s| s.proc_state == ProcState::Unknown && eligible(s, dir))
             .collect();
         candidates.sort_unstable_by_key(|s| std::cmp::Reverse(s.last_activity));
-        // A tie at the cut means the terminal could be either thread.
-        if candidates.len() > open
+        // Leave the entire ambiguous cutoff group unresolved.
+        let count = if candidates.len() > open
             && candidates[open - 1].last_activity == candidates[open].last_activity
         {
-            continue;
-        }
-        for session in candidates.into_iter().take(open) {
+            candidates.partition_point(|s| s.last_activity > candidates[open].last_activity)
+        } else {
+            open
+        };
+        for session in candidates.into_iter().take(count) {
             session.proc_state = ProcState::Alive;
         }
     }
@@ -899,8 +921,12 @@ mod tests {
         }
         .session();
         rows.insert(pending.row_key().to_owned(), pending);
-        let dirs = [PathBuf::from("a"), PathBuf::from("b"), PathBuf::from("c")];
-        match_terminals(&mut rows, &cli, &dirs);
+        let dirs = [
+            (PathBuf::from("a"), None),
+            (PathBuf::from("b"), None),
+            (PathBuf::from("c"), None),
+        ];
+        match_terminals(&mut rows, &cli, &dirs, &HashMap::new());
         let state = |rows: &HashMap<String, Session>, id: &str| rows[id].proc_state;
         assert_eq!(state(&rows, "new"), ProcState::Alive);
         assert_eq!(state(&rows, "old"), ProcState::Unknown);
@@ -914,6 +940,84 @@ mod tests {
         assert_eq!(state(&rows, "old"), ProcState::Dead);
         assert_eq!(state(&rows, "tie"), ProcState::Unknown);
         assert_eq!(state(&rows, "new"), ProcState::Alive);
+    }
+
+    #[test]
+    fn terminal_resume_name_prefers_eligible_index_entry() {
+        let now = SystemTime::now();
+        let original: HashMap<_, _> = [("new", 1), ("middle", 2), ("tie", 2), ("old", 3)]
+            .into_iter()
+            .map(|(id, age)| {
+                (
+                    id.into(),
+                    Session {
+                        id: id.into(),
+                        cwd: Some("a".into()),
+                        last_activity: Some(now - Duration::from_secs(age)),
+                        ..TaskEntry::default().session()
+                    },
+                )
+            })
+            .collect();
+        let cli = original.keys().cloned().collect();
+        let mut names = HashMap::from([("old".into(), "My session".into())]);
+        let named = [(PathBuf::from("a"), Some("My session".into()))];
+        let mut rows = original.clone();
+        match_terminals(&mut rows, &cli, &named, &names);
+        assert_eq!(rows["old"].proc_state, ProcState::Alive);
+        assert_eq!(rows["new"].proc_state, ProcState::Unknown);
+        match_terminals(&mut rows, &cli, &named, &names);
+        assert_eq!(rows["new"].proc_state, ProcState::Unknown);
+        let mut rows = original.clone();
+        let dirs = [(PathBuf::from("a"), None), named[0].clone()];
+        match_terminals(&mut rows, &cli, &dirs, &names);
+        assert_eq!(rows["old"].proc_state, ProcState::Alive);
+        assert_eq!(rows["new"].proc_state, ProcState::Alive);
+        assert_eq!(rows["middle"].proc_state, ProcState::Unknown);
+        let mut rows = original.clone();
+        rows.get_mut("old").unwrap().cwd = Some("elsewhere".into());
+        match_terminals(&mut rows, &cli, &named, &names);
+        assert_eq!(rows["new"].proc_state, ProcState::Alive);
+        assert_eq!(rows["old"].proc_state, ProcState::Unknown);
+        names.insert("missing".into(), "My session".into());
+        let mut rows = original.clone();
+        match_terminals(&mut rows, &cli, &named, &names);
+        assert_eq!(rows["new"].proc_state, ProcState::Alive);
+        assert_eq!(rows["old"].proc_state, ProcState::Unknown);
+        let mut rows = original.clone();
+        match_terminals(&mut rows, &cli, &named, &HashMap::new());
+        assert_eq!(rows["new"].proc_state, ProcState::Alive);
+    }
+
+    #[test]
+    fn terminal_cutoff_claims_clear_prefix() {
+        let now = SystemTime::now();
+        let mut rows: HashMap<_, _> = [("new", 1), ("middle", 2), ("tie", 2)]
+            .into_iter()
+            .map(|(id, age)| {
+                (
+                    id.into(),
+                    Session {
+                        id: id.into(),
+                        cwd: Some("a".into()),
+                        last_activity: Some(now - Duration::from_secs(age)),
+                        ..TaskEntry::default().session()
+                    },
+                )
+            })
+            .collect();
+        let cli = rows.keys().cloned().collect();
+        let dirs = [(PathBuf::from("a"), None), (PathBuf::from("a"), None)];
+        match_terminals(&mut rows, &cli, &dirs, &HashMap::new());
+        assert_eq!(rows["new"].proc_state, ProcState::Alive);
+        assert_eq!(rows["middle"].proc_state, ProcState::Unknown);
+        assert_eq!(rows["tie"].proc_state, ProcState::Unknown);
+        rows.get_mut("new").unwrap().proc_state = ProcState::Unknown;
+        rows.get_mut("tie").unwrap().last_activity = Some(now - Duration::from_secs(3));
+        match_terminals(&mut rows, &cli, &dirs, &HashMap::new());
+        assert_eq!(rows["new"].proc_state, ProcState::Alive);
+        assert_eq!(rows["middle"].proc_state, ProcState::Alive);
+        assert_eq!(rows["tie"].proc_state, ProcState::Unknown);
     }
 
     #[test]

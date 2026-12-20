@@ -24,8 +24,8 @@ pub struct Processes {
     pub resume_ids: HashSet<String>,
     pids: HashMap<String, u32>,
     pub unreadable_exec_cwd: bool,
-    /// Working folders of interactive `codex` terminal sessions with no `resume <id>` on their command line.
-    pub interactive_cwds: Vec<PathBuf>,
+    /// Working folders and plain resume names of terminals without an exact thread id.
+    pub interactive_cwds: Vec<(PathBuf, Option<String>)>,
 }
 
 impl Processes {
@@ -57,20 +57,23 @@ impl Processes {
         let tasks_root = normalize(&project_root.join(".runtime/tasks"));
         for process in targets.into_iter().filter_map(|pid| system.process(pid)) {
             if agent_process(process.name()) {
-                snapshot.add_exec(
-                    process.pid().as_u32(),
-                    process.cmd(),
-                    process.cwd(),
-                    &tasks_root,
-                );
                 if interactive_codex(process.name(), process.cmd()) {
                     // `codex resume <id>` names its thread; only id-less terminals need cwd matching.
                     if let Some(id) = resume_id(process.cmd()) {
                         snapshot.pids.insert(id.clone(), process.pid().as_u32());
                         snapshot.resume_ids.insert(id);
                     } else if let Some(cwd) = process.cwd() {
-                        snapshot.interactive_cwds.push(cwd.to_path_buf());
+                        snapshot
+                            .interactive_cwds
+                            .push((cwd.to_path_buf(), resume_name(process.cmd())));
                     }
+                } else {
+                    snapshot.add_exec(
+                        process.pid().as_u32(),
+                        process.cmd(),
+                        process.cwd(),
+                        &tasks_root,
+                    );
                 }
             }
         }
@@ -213,14 +216,15 @@ fn interactive_codex(name: &OsStr, args: &[OsString]) -> bool {
         && name
             .to_str()
             .is_some_and(|name| matches!(name.to_ascii_lowercase().as_str(), "codex" | "codex.exe"))
-        && !args.iter().skip(1).any(|arg| {
-            arg.to_str().is_some_and(|arg| {
-                matches!(
-                    arg,
-                    "exec" | "app-server" | "exec-server" | "mcp-server" | "mcp"
-                )
-            })
-        })
+        && (resume_name(args).is_some()
+            || !args.iter().skip(1).any(|arg| {
+                arg.to_str().is_some_and(|arg| {
+                    matches!(
+                        arg,
+                        "exec" | "app-server" | "exec-server" | "mcp-server" | "mcp"
+                    )
+                })
+            }))
 }
 
 /// The thread id after a `resume` argument, lowercased. `codex fork <id>` is left out on purpose:
@@ -232,6 +236,13 @@ fn resume_id(args: &[OsString]) -> Option<String> {
         .filter_map(|arg| arg.to_str())
         .find(|arg| thread_id(arg))
         .map(str::to_ascii_lowercase)
+}
+
+fn resume_name(args: &[OsString]) -> Option<String> {
+    let [_, resume, name] = args else { return None };
+    let name = name.to_str()?;
+    (resume == "resume" && !name.trim().is_empty() && !name.starts_with('-') && !thread_id(name))
+        .then(|| name.to_owned())
 }
 
 fn agent_process(name: &OsStr) -> bool {
@@ -349,6 +360,20 @@ mod tests {
             OsStr::new("codex"),
             &args(&["codex", "resume"])
         ));
+        for name in ["exec", "app-server", "exec-server", "mcp-server", "mcp"] {
+            assert!(interactive_codex(
+                OsStr::new("codex"),
+                &args(&["codex", "resume", name])
+            ));
+            assert!(!interactive_codex(
+                OsStr::new("codex"),
+                &args(&["codex", name, "other"])
+            ));
+            assert!(!interactive_codex(
+                OsStr::new("node"),
+                &args(&["codex", "resume", name])
+            ));
+        }
         assert!(!interactive_codex(
             OsStr::new("node.exe"),
             &args(&["node", "codex.js"])
@@ -372,9 +397,31 @@ mod tests {
             Some(id)
         );
         assert_eq!(resume_id(&args("resume --last")), None);
+        assert_eq!(
+            resume_id(&args(&format!("codex resume {id}"))).as_deref(),
+            Some(id)
+        );
         assert_eq!(resume_id(&args("resume my-session-name")), None);
         assert_eq!(resume_id(&args(&format!("fork {id}"))), None);
         assert_eq!(resume_id(&args(id)), None);
+    }
+
+    #[test]
+    fn plain_terminal_resume_name_only() {
+        let args = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
+        assert_eq!(
+            resume_name(&args(&["codex", "resume", "My session"])).as_deref(),
+            Some("My session")
+        );
+        for list in [
+            vec!["codex", "resume", "--last"],
+            vec!["codex", "resume", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"],
+            vec!["codex", "resume", "name", "--flag"],
+            vec!["codex", "-c", "x", "resume", "name"],
+            vec!["codex", "fork", "name"],
+        ] {
+            assert_eq!(resume_name(&args(&list)), None);
+        }
     }
 
     #[test]
