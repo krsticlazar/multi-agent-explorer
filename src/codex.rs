@@ -178,6 +178,7 @@ pub struct CodexFile {
     kind: Option<&'static str>,
     model: Option<String>,
     effort: Option<String>,
+    git_branch: Option<String>,
     tokens: Tokens,
     turn_id: Option<String>,
     turn_state: TurnState,
@@ -195,6 +196,7 @@ impl CodexFile {
         match row["type"].as_str() {
             Some("session_meta") if payload["id"].as_str().is_some() => {
                 self.id = string(&payload["id"]);
+                self.git_branch = string(&payload["git"]["branch"]);
                 self.cwd = string(&payload["cwd"]);
                 self.start = payload["timestamp"].as_str().and_then(parse_timestamp);
                 self.kind = Some(session_kind(payload));
@@ -217,9 +219,7 @@ impl CodexFile {
             Some("turn_context") => {
                 if let Some(model) = string(&payload["model"]) {
                     self.model = Some(model);
-                }
-                if let Some(effort) = string(&payload["effort"]) {
-                    self.effort = Some(effort);
+                    self.effort = string(&payload["effort"]);
                 }
             }
             Some("event_msg") => self.event(payload["type"].as_str(), payload),
@@ -230,6 +230,17 @@ impl CodexFile {
     fn event(&mut self, event: Option<&str>, payload: &Value) {
         let turn_id = payload["turn_id"].as_str();
         let state = match event {
+            Some("thread_settings_applied") => {
+                let settings = &payload["thread_settings"];
+                if self.id.is_some()
+                    && payload["thread_id"].as_str() == self.id.as_deref()
+                    && let Some(model) = string(&settings["model"])
+                {
+                    self.model = Some(model);
+                    self.effort = string(&settings["reasoning_effort"]);
+                }
+                return;
+            }
             Some("token_count") => {
                 let usage = &payload["info"]["total_token_usage"];
                 let tokens = usage_tokens(usage);
@@ -283,7 +294,7 @@ impl CodexFile {
             model: self.model.clone(),
             effort: self.effort.clone(),
             cwd: self.cwd.clone(),
-            git_branch: None,
+            git_branch: self.git_branch.clone(),
             parent_id: self.parent_id.clone(),
             task_id: None,
             start: self.start,
@@ -382,6 +393,21 @@ mod tests {
             file.feed(line);
         }
         file
+    }
+
+    #[test]
+    fn metadata_and_settings_follow_file_order() {
+        let mut file = CodexFile::default();
+        file.feed(r#"{"type":"session_meta","payload":{"id":"a","git":{"branch":"demo"}}}"#);
+        file.feed(r#"{"type":"turn_context","payload":{"model":"one","effort":"high"}}"#);
+        file.feed(r#"{"type":"turn_context","payload":{"model":"two"}}"#);
+        assert_eq!(file.session().unwrap().git_branch.as_deref(), Some("demo"));
+        assert_eq!(file.effort, None);
+        for id in ["a", "b"] {
+            file.feed(&format!(r#"{{"type":"event_msg","payload":{{"type":"thread_settings_applied","thread_id":"{id}","thread_settings":{{"model":"{id}","reasoning_effort":"low"}}}}}}"#));
+        }
+        assert_eq!(file.model.as_deref(), Some("a"));
+        assert_eq!(file.effort.as_deref(), Some("low"));
     }
 
     #[test]
