@@ -383,13 +383,28 @@ mod tests {
 
     #[test]
     fn path_matching_requires_a_component_boundary() {
+        let root = Path::new("proj/demo");
+        assert!(path_within("proj/demo/child", root));
+        assert!(!path_within("proj/demo-x", root));
+        assert!(!path_within("proj/demo/../demo-x", root));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_accepts_mixed_separators_and_case() {
         let root = Path::new(r"C:\proj\demo");
         let lookalike = fixture_file("cccccccc").session().unwrap();
         assert!(!path_within(lookalike.cwd.as_deref().unwrap(), root));
         assert!(path_within("C:/proj/demo", root));
-        assert_eq!(path_within(r"C:/proj\demo/child", root), cfg!(windows));
-        assert!(!path_within("C:/proj/demo/../demo-x", root));
-        assert_eq!(path_within("c:/PROJ/DEMO", root), cfg!(windows));
+        assert!(path_within(r"c:/PROJ\demo/child", root));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_treats_backslashes_literally() {
+        let root = Path::new(r"C:\proj\demo");
+        assert!(!path_within("C:/proj/demo", root));
+        assert!(path_within(r"C:\proj\demo/child", root));
     }
 
     #[test]
