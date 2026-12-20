@@ -12,11 +12,12 @@ struct Tree {
 /// Parent edges come only from `parent_id`, plus one starter edge: Codex workers with a
 /// task go under the single Claude session whose role is "Orchestrator".
 fn build_tree(sessions: &[&Session]) -> Tree {
-    let find = |provider, id: &str| {
-        sessions
-            .iter()
-            .position(|s| s.provider == provider && s.id == id)
-    };
+    let index: std::collections::HashMap<_, _> = sessions
+        .iter()
+        .enumerate()
+        .map(|(i, s)| ((s.provider as u8, s.id.as_str()), i))
+        .collect();
+    let find = |provider: Provider, id: &str| index.get(&(provider as u8, id)).copied();
     let mut orchestrators = sessions.iter().enumerate().filter(|(_, s)| {
         s.provider == Provider::Claude
             && s.role

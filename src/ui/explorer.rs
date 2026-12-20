@@ -19,7 +19,7 @@ use super::{ScanError, status_label, theme, tree};
 const NA: &str = "n/a";
 type Selection = (Provider, String);
 
-#[derive(Default)]
+#[derive(Default, Clone, PartialEq)]
 pub(super) struct Filters {
     query: String,
     status: Option<String>,
@@ -137,42 +137,65 @@ fn filter_combo<'a>(
         });
 }
 
+#[derive(Default)]
+pub(super) struct List {
+    filters: Filters,
+    cached: Option<(Filters, Vec<(usize, usize)>)>,
+}
+
+impl List {
+    pub(super) fn invalidate(&mut self) {
+        self.cached = None;
+    }
+    fn rows(&mut self, sessions: &[Session]) -> &[(usize, usize)] {
+        if self.cached.as_ref().is_none_or(|(f, _)| f != &self.filters) {
+            self.cached = Some((self.filters.clone(), visible_rows(sessions, &self.filters)));
+        }
+        &self.cached.as_ref().unwrap().1
+    }
+}
+
 pub(super) fn session_list(
     ui: &mut egui::Ui,
     sessions: &[Session],
     root: &Path,
     refresh: Result<Option<SystemTime>, &ScanError>,
     selected: &mut Option<Selection>,
-    filters: &mut Filters,
+    list: &mut List,
     utc_offset: Option<i64>,
 ) {
-    filters.show(ui, sessions);
+    list.filters.show(ui, sessions);
     ui.add_space(f32::from(theme::PANEL));
-    ScrollArea::vertical()
-        .id_salt("sessions_scroll")
-        .show(ui, |ui| {
-            let message = match refresh {
-                Err(ScanError::UnreadableFolder) => Some(("Folder not readable", true)),
-                Err(ScanError::Disconnected) => Some(("Refresh error", false)),
-                Ok(None) => Some(("Scanning", false)),
-                Ok(Some(_)) if sessions.is_empty() => Some(("No sessions found", true)),
-                Ok(Some(_)) => None,
-            };
-            if let Some((message, show_path)) = message {
-                ui.label(message);
-                if show_path {
-                    ui.label(RichText::new(root.to_string_lossy()).monospace().weak());
-                }
-                return;
-            }
+    let message = match refresh {
+        Err(ScanError::UnreadableFolder) => Some(("Folder not readable", true)),
+        Err(ScanError::Disconnected) => Some(("Refresh error", false)),
+        Ok(None) => Some(("Scanning", false)),
+        Ok(Some(_)) if sessions.is_empty() => Some(("No sessions found", true)),
+        Ok(Some(_)) => None,
+    };
+    if let Some((message, show_path)) = message {
+        ui.label(message);
+        if show_path {
+            ui.label(RichText::new(root.to_string_lossy()).monospace().weak());
+        }
+        return;
+    }
 
-            let rows = visible_rows(sessions, filters);
-            if rows.is_empty() {
-                ui.label("No matching sessions");
-                return;
-            }
-            let today = localtime::seconds(SystemTime::now(), utc_offset).div_euclid(86_400);
-            for (session, status, name, depth) in rows {
+    let rows = list.rows(sessions);
+    if rows.is_empty() {
+        ui.label("No matching sessions");
+        return;
+    }
+    let today = localtime::seconds(SystemTime::now(), utc_offset).div_euclid(86_400);
+    ScrollArea::vertical().id_salt("sessions_scroll").show_rows(
+        ui,
+        48.0,
+        rows.len(),
+        |ui, range| {
+            for &(index, depth) in &rows[range] {
+                let session = &sessions[index];
+                let status = display_status(session);
+                let name = display_name(session);
                 if session_row(
                     ui,
                     session,
@@ -186,21 +209,20 @@ pub(super) fn session_list(
                     *selected = Some((session.provider, session.id.clone()));
                 }
             }
-        });
+        },
+    );
 }
 
 /// Filtered sessions as one tree, newest activity first among siblings, with each row's depth.
 /// The tree is built from visible rows only, so a child whose parent is filtered out is a root.
-fn visible_rows<'a>(
-    sessions: &'a [Session],
-    filters: &Filters,
-) -> Vec<(&'a Session, Status, Cow<'a, str>, usize)> {
+fn visible_rows(sessions: &[Session], filters: &Filters) -> Vec<(usize, usize)> {
     let query = filters.query.trim().to_lowercase();
     let mut rows: Vec<_> = sessions
         .iter()
-        .map(|session| (session, display_status(session)))
-        .filter(|(session, status)| filters.matches(session, *status, &query))
-        .map(|(session, status)| (session, status, display_name(session)))
+        .enumerate()
+        .map(|(i, session)| (session, display_status(session), i))
+        .filter(|(session, status, _)| filters.matches(session, *status, &query))
+        .map(|(session, _, i)| (session, i, display_name(session)))
         .collect();
     rows.sort_by(|(left, _, left_name), (right, _, right_name)| {
         (Reverse(left.last_activity), left_name, &left.id).cmp(&(
@@ -210,14 +232,7 @@ fn visible_rows<'a>(
         ))
     });
     let order = tree::order(&rows.iter().map(|row| row.0).collect::<Vec<_>>());
-    let mut rows: Vec<_> = rows.into_iter().map(Some).collect();
-    order
-        .into_iter()
-        .filter_map(|(i, depth)| {
-            let (session, status, name) = rows[i].take()?;
-            Some((session, status, name, depth))
-        })
-        .collect()
+    order.into_iter().map(|(i, d)| (rows[i].1, d)).collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -656,6 +671,29 @@ mod tests {
     }
 
     #[test]
+    fn reuses_large_tree_until_invalidated() {
+        let rows: Vec<_> = (0..5000)
+            .map(|i| Session {
+                id: i.to_string(),
+                parent_id: (i > 0).then(|| "0".into()),
+                ..session()
+            })
+            .collect();
+        let mut list = List::default();
+        assert_eq!(list.rows(&rows).len(), 5000);
+        assert_eq!(list.rows(&rows).as_ptr(), list.rows(&rows).as_ptr());
+        egui::__run_test_ui(|ui| {
+            ui.set_max_height(480.0);
+            ScrollArea::vertical()
+                .show_rows(ui, 48.0, rows.len(), |_, range| assert!(range.len() <= 12));
+        });
+        list.filters.query = "no match".into();
+        assert!(list.rows(&rows).is_empty());
+        list.invalidate();
+        assert!(list.cached.is_none());
+    }
+
+    #[test]
     fn nests_children_under_visible_parents_only() {
         let at = |seconds| Some(UNIX_EPOCH + Duration::from_secs(seconds));
         let child = |id: &str, parent: &str, seconds| Session {
@@ -680,7 +718,7 @@ mod tests {
         let ids = |filters: &Filters| -> Vec<(String, usize)> {
             visible_rows(&list, filters)
                 .into_iter()
-                .map(|(session, _, _, depth)| (session.id.clone(), depth))
+                .map(|(i, depth)| (list[i].id.clone(), depth))
                 .collect()
         };
         let row = |id: &str, depth| (id.to_owned(), depth);

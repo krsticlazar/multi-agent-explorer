@@ -47,7 +47,7 @@ pub struct App {
     utc_offset: Option<i64>,
     scan_error: Option<ScanError>,
     selected: Option<(Provider, String)>,
-    filters: explorer::Filters,
+    filters: explorer::List,
     tab: Tab,
 }
 
@@ -80,7 +80,7 @@ impl App {
             utc_offset: None,
             scan_error: None,
             selected: None,
-            filters: explorer::Filters::default(),
+            filters: explorer::List::default(),
             tab: if cfg!(debug_assertions) {
                 match std::env::var("MAX_TAB").as_deref() {
                     Ok("overview") => Tab::Overview,
@@ -215,6 +215,7 @@ impl eframe::App for App {
         loop {
             match self.refreshes.try_recv() {
                 Ok(Some((sessions, time, plan))) => {
+                    self.filters.invalidate();
                     self.sessions = sessions;
                     self.plan = plan;
                     self.last_refresh = Some(time);
