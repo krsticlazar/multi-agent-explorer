@@ -1,5 +1,6 @@
 use std::{
-    env, fs,
+    env, fs, io,
+    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -43,7 +44,6 @@ impl Launcher {
             return;
         }
         self.remember(folder.clone());
-        self.error = None;
         self.open = Some(App::new(folder));
     }
 
@@ -55,10 +55,7 @@ impl Launcher {
     }
 
     fn remember(&mut self, folder: PathBuf) {
-        if !self.workspaces.contains(&folder) {
-            self.workspaces.push(folder);
-            self.save();
-        }
+        self.save(folder, true);
     }
 
     fn pick(&mut self, open: bool) {
@@ -83,9 +80,27 @@ impl Launcher {
         }
     }
 
-    fn save(&mut self) {
-        if let Err(error) = save(&self.workspaces) {
-            self.error = Some(format!("Could not save the workspace list: {error}"));
+    fn save(&mut self, folder: PathBuf, add: bool) {
+        let result = (|| {
+            let path =
+                list_path().ok_or_else(|| io::Error::other("no absolute config directory"))?;
+            let home = env::home_dir().ok_or_else(|| io::Error::other("unknown home"))?;
+            let mut roots = vec![home.join(".claude"), home.join(".codex")];
+            roots.extend(crate::claude::claude_home());
+            roots.extend(crate::codex::codex_home());
+            roots.extend(self.open.iter().map(|app| app.root.clone()));
+            save(&path, &roots, &folder, add)
+        })();
+        match result {
+            Ok(list) => {
+                self.workspaces = list;
+                self.error = None;
+            }
+            Err(error) => {
+                self.error = Some(format!(
+                    "Workspace list unchanged: {error}. Retry the edit to save."
+                ))
+            }
         }
     }
 
@@ -183,8 +198,7 @@ impl Launcher {
                 });
         }
         if let Some(index) = remove {
-            self.workspaces.remove(index);
-            self.save();
+            self.save(self.workspaces[index].clone(), false);
         }
         ui.add_space(theme::SECTION);
         ui.horizontal(|ui| {
@@ -299,7 +313,14 @@ impl eframe::App for Launcher {
                     .fill(theme::BACKGROUND)
                     .inner_margin(egui::Margin::symmetric(theme::ROW, 2)),
             )
-            .show(ui, |ui| self.menu(ui));
+            .show(ui, |ui| {
+                self.menu(ui);
+                if self.open.is_some()
+                    && let Some(error) = &self.error
+                {
+                    ui.colored_label(theme::FAILED, error);
+                }
+            });
         match &mut self.open {
             Some(app) => eframe::App::ui(app, ui, frame),
             None => {
@@ -322,21 +343,114 @@ fn list_path() -> Option<PathBuf> {
             .map(PathBuf::from)
             .or_else(|| env::var_os("HOME").map(|home| Path::new(&home).join(".config")))
     };
-    base.map(|base| base.join("max").join("workspaces.txt"))
+    base.filter(|p| p.is_absolute())
+        .map(|base| base.join("max").join("workspaces.txt"))
 }
 
 fn load() -> Vec<PathBuf> {
     list_path()
-        .and_then(|path| fs::read_to_string(path).ok())
-        .map(|text| parse(&text))
+        .and_then(|p| read_list(&p).ok())
         .unwrap_or_default()
 }
 
-// shortcut: each window keeps its own copy and rewrites the whole file, so with two windows the last writer wins; merge with the file on save if that bites.
-fn save(workspaces: &[PathBuf]) -> std::io::Result<()> {
-    let path = list_path().ok_or_else(|| std::io::Error::other("no config directory"))?;
-    fs::create_dir_all(path.parent().expect("list path has a parent"))?;
-    fs::write(path, format(workspaces))
+fn regular_or_missing(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+        Ok(m) if m.is_file() && crate::store::entry_metadata(path).is_some() => Ok(()),
+        _ => Err(io::Error::other("unsafe list or lock file")),
+    }
+}
+
+fn read_list(path: &Path) -> io::Result<Vec<PathBuf>> {
+    regular_or_missing(path)?;
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(parse(&text)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
+// Resolve links even when the final directories do not exist yet. A dangling
+// link or inaccessible ancestor is not evidence that a path is safe.
+fn resolved(path: &Path) -> io::Result<PathBuf> {
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+    {
+        return Err(io::Error::other("ambiguous workspace or config path"));
+    }
+    let mut ancestor = path;
+    loop {
+        match fs::symlink_metadata(ancestor) {
+            Ok(_) => {
+                let real = ancestor.canonicalize()?;
+                if !real.is_dir() {
+                    return Err(io::Error::other("expected directory"));
+                }
+                return Ok(real.join(path.strip_prefix(ancestor).unwrap()));
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                ancestor = ancestor.parent().ok_or(e)?;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+fn save(path: &Path, roots: &[PathBuf], folder: &Path, add: bool) -> io::Result<Vec<PathBuf>> {
+    let dir = resolved(
+        path.parent()
+            .ok_or_else(|| io::Error::other("missing directory"))?,
+    )?;
+    let key = |p: &Path| -> io::Result<PathBuf> {
+        let text = p.to_str().ok_or_else(|| io::Error::other("invalid path"))?;
+        Ok(PathBuf::from(text.to_lowercase()))
+    };
+    let dest = key(&dir)?;
+    for root in roots
+        .iter()
+        .map(PathBuf::as_path)
+        .chain(add.then_some(folder))
+    {
+        if dest.starts_with(key(&resolved(root)?)?) {
+            return Err(io::Error::other("config overlaps a protected folder"));
+        }
+    }
+    let path = dir.join("workspaces.txt");
+    let lock = dir.join("workspaces.lock");
+    regular_or_missing(&path)?;
+    regular_or_missing(&lock)?;
+    fs::create_dir_all(&dir)?;
+    let guard = fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock)?;
+    guard.lock()?;
+    let mut list = read_list(&path)?;
+    if add == list.iter().any(|p| p == folder) {
+        return Ok(list);
+    }
+    if add {
+        list.push(folder.to_owned());
+    } else {
+        list.retain(|p| p != folder);
+    }
+    let tmp = dir.join(format!("workspaces.{}.tmp", std::process::id()));
+    let mut file = fs::File::create_new(&tmp)?;
+    let result = (|| {
+        file.write_all(format(&list).as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result.map(|()| list)
 }
 
 fn parse(text: &str) -> Vec<PathBuf> {
@@ -360,6 +474,35 @@ fn format(workspaces: &[PathBuf]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn protected_paths_and_interleaved_edits() {
+        let root = env::temp_dir().join(format!(
+            "max-list-{}-{:?}",
+            std::process::id(),
+            std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos()
+        ));
+        let dir = root.join("config/max");
+        let path = dir.join("workspaces.txt");
+        let a = root.join("a");
+        let b = root.join("b");
+        assert!(save(&path, &[], &root, true).is_err());
+        assert!(save(&path, &[root.join("config")], &a, true).is_err());
+        assert!(save(&path, &[PathBuf::from("relative")], &a, true).is_err());
+        assert!(save(Path::new("relative/list"), &[], &a, true).is_err());
+        assert!(!root.exists());
+        save(&path, &[], &a, true).unwrap();
+        assert_eq!(save(&path, &[], &b, true).unwrap(), [a.clone(), b.clone()]);
+        let tmp = dir.join(format!("workspaces.{}.tmp", std::process::id()));
+        fs::write(&tmp, "occupied").unwrap();
+        assert!(save(&path, &[], &a, false).is_err());
+        assert_eq!(read_list(&path).unwrap(), [a.clone(), b.clone()]);
+        fs::remove_file(tmp).unwrap();
+        fs::write(&a, "no longer a folder").unwrap();
+        save(&path, &[], &a, false).unwrap();
+        assert_eq!(save(&path, &[], &b, true).unwrap(), [b]);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn workspace_list_round_trips_and_drops_blanks_and_duplicates() {
