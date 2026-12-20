@@ -141,17 +141,28 @@ Done (2026-12-15, all on main):
 - Header and window title show the open project's name and path (the old "[MAX]" title made every folder look like MAX).
 - Open in Codex button for Codex sessions with a safe id (`codex://threads/<id>`, tested by the owner by hand).
 - Ponytail audit (ultra, Opus 5.5 medium) and its 12 findings fixed and reviewed: worktree scoping, slash-command rows, safer git spawn (PATH lookup, CREATE_NO_WINDOW), linked store roots, one timestamp parser, dead code removed, file list rebuilt on each discovery.
-- Codex subagents (Codex 0.175 `thread_spawn`): parent link, nickname as name and `agent_path` leaf as role; they inherit the parent's process state. Terminal `codex` processes (no thread id on the command line) in the project mark the N most recently active top-level interactive threads as alive.
+- Codex subagents (Codex 0.175 `thread_spawn`) have a parent link, nickname as name and `agent_path` leaf as role. They inherit the parent's process state.
 - Claude subagents that end with a SubagentHandback call count as Done.
 - UI redesign with the unslop skill (graphite theme, status lamps, see docs/DESIGN.md). Sessions and Family Tree merged into one Sessions tab: a filtered list that is already a tree.
 - Smaller default window and File > New window (a second independent process, for two monitors).
 
 Done 2026-12-16 (reviewed, PASS): a parent sorts by the newest activity in its subtree; terminal `codex resume <id>` marks that exact thread alive; worker state decision extracted and tested; header clock ticks every second with "Last refresh" on hover.
 
-Open:
-- Two id-less terminal `codex` sessions (or `resume --last` / by name) in one folder can still be matched to the wrong thread.
-- `Scanner::tick` has no end-to-end test (it needs a live process scan).
-- v0.1.1 released 2026-12-16 (app icon embedded via build.rs + winresource, window icon, OpenGL failure message box). v0.1.0 released the same day, also Windows-only (exe built locally, uploaded with gh, SHA256SUMS.txt). Linux and macOS assets wait for GitHub billing; Actions stays disabled until then (re-enable, then rerun the Release workflow for v0.1.0 or tag v0.1.1).
+Done on `astra-fixes` (MAX audit, 2026-12-20)
+- Workspace saves check destination paths before writing, lock and reload the latest list, then replace it atomically. Failed edits show an error and can be retried (H1, M7).
+- Codex distinguishes successful, failed and rate-limited turns, keeps branch and thread settings current, and applies renames in append order (H2, M9, L1).
+- Process tracking distinguishes a verified exit from a missing sample. After exact matches, N anonymous terminals in a folder claim its N newest eligible CLI threads. A tie at the cutoff leaves the match unresolved. With a good process sample, an unclaimed thread silent for over an hour is treated as dead so finished turns show Completed after restart (H3, H4, reviewer commit `241c819`).
+- Claude children without a working directory join through an in-scope parent. Process evidence passes down the family tree without replacing a child's turn state (M1, M2).
+- Discovery reuses transcript offsets, checks older rollouts for activity and resets state on file replacement. Index and report caches skip unchanged inputs. JSONL reads skip records over 8 MiB and resume at the next newline (M3, M4, M5, M11).
+- Starter retries and usage totals follow attempt and message evidence. Pending workers keep their selection and gain thread actions when an ID arrives (H5, M10, M8).
+- Both tabs show partial and stale scans. The dashboard keeps the last complete view during read errors and cancels further polling on close or refresh (M6).
+- Sessions reuses tree order and renders visible rows. Local dates use each event's time zone offset. Overview counts plan status rows independently of step numbers (M12, M13, L2).
+- Path tests follow native separator rules. CI includes Apple silicon and Intel macOS. Release workflows package Unix binaries in tar archives, and the README identifies v0.1.1 as Windows x86-64 only (H6, M14).
+
+Open
+- Anonymous terminals, including named resumes and `resume --last`, can still match the wrong thread. The one-hour cutoff is a heuristic. Test live process sampling and dashboard refresh end to end. Automated coverage uses synthetic snapshots.
+- Older rollouts outside the active set are checked in rotating batches. Replacement checks sample the header and previous file end, so a middle-only rewrite can escape detection. A pending OS read can finish after the dashboard closes.
+- Verify multi-window saves under contention, native scrolling and the folder picker. Run Linux and macOS tests and launch checks when Actions is available again. Both v0.1.0 and v0.1.1 shipped for Windows only on 2026-12-16. The v0.1.1 release added the executable and window icons and an OpenGL startup error dialog.
 
 ## Decisions
 - 2026-12-15: Workspace launcher shipped early at owner request: the app opens on the workspace list, File menu (Open folder, Open recent, Close workspace, Exit), list kept in the OS config dir as workspaces.txt.
