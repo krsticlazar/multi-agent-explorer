@@ -100,6 +100,7 @@ pub struct Scanner {
     discovered: Option<Instant>,
     claude_home: Option<PathBuf>,
     codex_home: Option<PathBuf>,
+    history_cursor: Option<usize>,
     rollouts: codex::Rollouts,
     files: HashMap<PathBuf, Tail>,
     names: HashMap<String, String>,
@@ -118,6 +119,7 @@ impl Scanner {
             discovered: None,
             claude_home: claude::claude_home(),
             codex_home: codex::codex_home(),
+            history_cursor: None,
             rollouts: codex::Rollouts::default(),
             files: HashMap::new(),
             names: HashMap::new(),
@@ -290,11 +292,39 @@ impl Scanner {
                 .filter_map(|task| task.thread_id.as_deref())
                 .chain(resume_ids.iter().map(String::as_str));
             let historical = ids.filter_map(|id| self.rollouts.find_rollout(id));
-            for path in self.rollouts.recent(14).chain(historical) {
-                let tail = old
-                    .remove(path)
-                    .unwrap_or_else(|| Tail::new(Provider::Codex, path));
-                self.files.insert(path.clone(), tail);
+            // Check all historical mtimes on cold start, then rotate through
+            // older files in bounded batches. Keep known in-scope tails warm.
+            let mut count = 0;
+            let cursor = self.history_cursor;
+            let older = self
+                .rollouts
+                .older(14)
+                .filter(|path| {
+                    let i = count;
+                    count += 1;
+                    let retained = old
+                        .get(*path)
+                        .and_then(|t| t.first_cwd.as_deref())
+                        .is_some_and(|cwd| matches_root(cwd, &self.roots));
+                    if !retained && cursor.is_some_and(|start| !(start..start + 128).contains(&i)) {
+                        return false;
+                    }
+                    file_metadata(home, path).is_some_and(|meta| {
+                        retained
+                            || meta.modified().is_ok_and(|t| {
+                                t.elapsed().unwrap_or_default() < Duration::from_secs(14 * 86400)
+                            })
+                    })
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            let next = cursor.map_or(0, |c| c + 128);
+            self.history_cursor = Some(if next >= count { 0 } else { next });
+            for path in self.rollouts.recent(14).chain(historical).chain(&older) {
+                self.files.entry(path.clone()).or_insert_with(|| {
+                    old.remove(path)
+                        .unwrap_or_else(|| Tail::new(Provider::Codex, path))
+                });
             }
             self.names = codex::thread_names(home);
         }
@@ -417,6 +447,50 @@ mod tests {
 
     fn fixture_roots() -> HashSet<PathBuf> {
         HashSet::from([PathBuf::from(r"C:\proj\demo")])
+    }
+
+    #[test]
+    fn discovery_keeps_one_warm_tail_and_finds_old_appends() {
+        let home = std::env::temp_dir().join(format!("max-days-{}", std::process::id()));
+        let days = home.join("sessions/2026/01");
+        for i in 1..=15 {
+            fs::create_dir_all(days.join(format!("{i:02}"))).unwrap();
+        }
+        let path = days.join("01/rollout-2026-01-01T12-00-00-id.jsonl");
+        fs::write(
+            &path,
+            "{\"type\":\"session_meta\",\"payload\":{\"id\":\"id\",\"cwd\":\"demo\"}}\n",
+        )
+        .unwrap();
+        let mut scanner = Scanner::new(&home);
+        scanner.claude_home = None;
+        scanner.codex_home = Some(home.clone());
+        scanner.roots = HashSet::from([PathBuf::from("demo")]);
+        scanner.discover(&[], &HashSet::new());
+        assert!(scanner.files.contains_key(&path));
+        let recent = days.join("15/rollout-2026-01-15T12-00-00-recent.jsonl");
+        fs::copy(&path, &recent).unwrap();
+        let tasks = [TaskEntry {
+            thread_id: Some("recent".into()),
+            ..Default::default()
+        }];
+        let ids = HashSet::from(["recent".into()]);
+        scanner.discover(&tasks, &ids);
+        for (p, tail) in &mut scanner.files {
+            assert!(tail.update(&home, p, &scanner.roots).is_some());
+        }
+        scanner.discover(&tasks, &ids);
+        let length = fs::metadata(&recent).unwrap().len();
+        assert_eq!(scanner.files[&recent].offset, length);
+        for i in 16..=30 {
+            fs::create_dir_all(days.join(format!("{i:02}"))).unwrap();
+        }
+        scanner.discover(&[], &HashSet::new());
+        assert_eq!(scanner.files[&recent].offset, length);
+        fs::remove_file(&recent).unwrap();
+        scanner.discover(&[], &HashSet::new());
+        assert!(!scanner.files.contains_key(&recent));
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

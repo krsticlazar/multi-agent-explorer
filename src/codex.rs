@@ -77,6 +77,14 @@ impl Rollouts {
             .flat_map(|day| &day.files)
     }
 
+    pub fn older(&self, days: usize) -> impl Iterator<Item = &PathBuf> {
+        self.days
+            .iter()
+            .skip(days)
+            .filter_map(|day| self.cached.get(day))
+            .flat_map(|day| &day.files)
+    }
+
     pub fn find_rollout(&self, thread_id: &str) -> Option<&PathBuf> {
         self.by_thread.get(thread_id)
     }
