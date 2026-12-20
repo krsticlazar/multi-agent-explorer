@@ -113,8 +113,7 @@ pub struct StarterReader {
 struct TaskEvents {
     accumulator: EventAccumulator,
     offset: u64,
-    length: Option<u64>,
-    created: Option<SystemTime>,
+    continuity: store::Continuity,
 }
 
 impl StarterReader {
@@ -171,23 +170,28 @@ impl StarterReader {
             let events_path = task_dir.join("events.jsonl");
             if let Some(metadata) = store::file_metadata(&runtime, &events_path) {
                 let mut events = previous.remove(&task_id).unwrap_or_default();
-                let length = metadata.len();
-                let created = metadata.created().ok();
-                if events.created != created || events.length.is_some_and(|old| length < old) {
-                    events = TaskEvents {
-                        created,
-                        ..TaskEvents::default()
-                    };
+                let prior = events.continuity.stamp;
+                let Ok(replaced) = events.continuity.check(&events_path, &metadata) else {
+                    tasks.push(task);
+                    continue;
+                };
+                if replaced {
+                    events.accumulator = EventAccumulator::default();
+                    events.offset = 0;
                 }
-                if events.length != Some(length)
-                    && store::tail_lines(&events_path, &mut events.offset, |line| {
+                if replaced || prior != events.continuity.stamp {
+                    if store::tail_lines(&events_path, &mut events.offset, |line| {
                         events.accumulator.feed(line);
                         true
                     })
-                    .is_ok()
-                {
-                    task.events_grew = events.length.is_some_and(|old| length > old);
-                    events.length = Some(length);
+                    .is_err()
+                    {
+                        // Drop the cursor and retry from the beginning on recovery.
+                        tasks.push(task);
+                        continue;
+                    }
+                    task.events_grew =
+                        !replaced && prior.is_some_and(|old| metadata.len() > old.len);
                 }
                 task.events_modified = metadata.modified().ok();
                 let accumulator = &events.accumulator;
@@ -256,6 +260,23 @@ mod tests {
 
     fn demo() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/proj/demo")
+    }
+
+    #[test]
+    fn replacement_drops_old_worker_evidence() {
+        let root = std::env::temp_dir().join(format!("max-starter-{}", std::process::id()));
+        let dir = root.join(".runtime/tasks/TASK-001");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("events.jsonl");
+        let mut reader = StarterReader::default();
+        fs::write(&path, "{\"type\":\"turn.failed\"}\n").unwrap();
+        assert!(matches!(
+            reader.read(&root).tasks[0].last_line_turn,
+            TurnState::Failed { .. }
+        ));
+        fs::write(&path, "{\"type\":\"turn.completed\"}\n").unwrap();
+        assert_eq!(reader.read(&root).tasks[0].last_line_turn, TurnState::Done);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

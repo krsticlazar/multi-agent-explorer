@@ -22,6 +22,7 @@ enum Transcript {
 struct Tail {
     transcript: Transcript,
     first_cwd: Option<String>,
+    continuity: crate::store::Continuity,
     offset: u64,
     modified: Option<SystemTime>,
 }
@@ -35,26 +36,29 @@ impl Tail {
         Self {
             transcript,
             first_cwd: None,
+            continuity: Default::default(),
             offset: 0,
             modified: None,
         }
     }
 
     fn update(&mut self, home: &Path, path: &Path, roots: &HashSet<PathBuf>) -> Option<Session> {
+        let metadata = file_metadata(home, path)?;
+        if self.continuity.check(path, &metadata).ok()? {
+            let provider = match self.transcript {
+                Transcript::Claude(_) => Provider::Claude,
+                Transcript::Codex(_) => Provider::Codex,
+            };
+            let continuity = std::mem::take(&mut self.continuity);
+            *self = Self::new(provider, path);
+            self.continuity = continuity;
+        }
         if self
             .first_cwd
             .as_deref()
             .is_some_and(|cwd| !matches_root(cwd, roots))
         {
             return None;
-        }
-        let metadata = file_metadata(home, path)?;
-        if metadata.len() < self.offset {
-            let provider = match self.transcript {
-                Transcript::Claude(_) => Provider::Claude,
-                Transcript::Codex(_) => Provider::Codex,
-            };
-            *self = Self::new(provider, path);
         }
         self.modified = metadata.modified().ok();
         if metadata.len() > self.offset {
@@ -447,6 +451,31 @@ mod tests {
 
     fn fixture_roots() -> HashSet<PathBuf> {
         HashSet::from([PathBuf::from(r"C:\proj\demo")])
+    }
+
+    #[test]
+    fn rewrites_reset_identity_scope_and_counters() {
+        let home = std::env::temp_dir().join(format!("max-replace-{}", std::process::id()));
+        fs::create_dir_all(&home).unwrap();
+        let path = home.join("test.jsonl");
+        let write = |id: &str, cwd: &str| {
+            fs::write(&path,format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"cwd\":\"{cwd}\"}}}}\n")).unwrap();
+        };
+        let roots = HashSet::from([PathBuf::from("here")]);
+        let mut tail = Tail::new(Provider::Codex, &path);
+        write("one", "away");
+        assert!(tail.update(&home, &path, &roots).is_none());
+        write("two", "here");
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1700000000))
+            .unwrap();
+        assert_eq!(tail.update(&home, &path, &roots).unwrap().id, "two");
+        write("longer", "here");
+        assert_eq!(tail.update(&home, &path, &roots).unwrap().id, "longer");
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

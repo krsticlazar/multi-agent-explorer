@@ -41,6 +41,65 @@ pub fn file_metadata(root: &Path, path: &Path) -> Option<Metadata> {
     None
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Stamp {
+    pub len: u64,
+    created: Option<std::time::SystemTime>,
+    modified: Option<std::time::SystemTime>,
+}
+
+impl Stamp {
+    pub fn new(m: &Metadata) -> Self {
+        Self {
+            len: m.len(),
+            created: m.created().ok(),
+            modified: m.modified().ok(),
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Continuity {
+    pub stamp: Option<Stamp>,
+    sample: u64,
+}
+
+impl Continuity {
+    // On growth, compare both the identity-bearing header and the bytes
+    // immediately preceding the old EOF. Keep no transcript text.
+    pub fn check(&mut self, path: &Path, metadata: &Metadata) -> io::Result<bool> {
+        let now = Stamp::new(metadata);
+        if self.stamp == Some(now) && now.modified.is_some() {
+            return Ok(false);
+        }
+        let mut file = File::open(path)?;
+        let mut sample = |len: u64| -> io::Result<u64> {
+            use std::hash::{DefaultHasher, Hasher};
+            use std::io::Read;
+            let mut hash = DefaultHasher::new();
+            let mut bytes = [0; 4096];
+            for start in [0, len.saturating_sub(4096)] {
+                file.seek(SeekFrom::Start(start))?;
+                let part = &mut bytes[..(len - start).min(4096) as usize];
+                file.read_exact(part)?;
+                hash.write(part);
+            }
+            Ok(hash.finish())
+        };
+        let replaced = if let Some(old) = self.stamp {
+            now.created != old.created
+                || now.len < old.len
+                || (now.len == old.len && now.modified != old.modified)
+                || sample(old.len)? != self.sample
+        } else {
+            false
+        };
+        self.sample = sample(now.len)?;
+        self.stamp = Some(now);
+        Ok(replaced)
+    }
+}
+
 // The caller checks store ancestry before opening a file for tailing.
 pub fn tail_lines(
     path: &Path,
