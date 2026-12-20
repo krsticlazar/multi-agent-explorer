@@ -243,6 +243,9 @@ impl CodexFile {
                 self.turn_state = TurnState::InProgress;
                 return;
             }
+            Some("task_complete") if !payload["error"].is_null() => TurnState::Failed {
+                rate_limited: mentions_limit(&payload["error"]),
+            },
             Some("task_complete") => TurnState::Done,
             Some("turn_aborted") => TurnState::Interrupted,
             Some("error") if mentions_limit(payload) => TurnState::Failed { rate_limited: true },
@@ -324,6 +327,13 @@ pub fn usage_tokens(usage: &Value) -> Tokens {
 }
 
 pub fn mentions_limit(payload: &Value) -> bool {
+    if let Some(code) = payload["codex_error_info"].as_str() {
+        match code {
+            "usage_limit_exceeded" | "rate_limit_exceeded" => return true,
+            "other" => {}
+            _ => return false,
+        }
+    }
     let error = &payload["error"];
     [
         &payload["message"],
@@ -372,6 +382,36 @@ mod tests {
             file.feed(line);
         }
         file
+    }
+
+    #[test]
+    fn terminal_error_belongs_to_its_turn() {
+        let mut file = CodexFile::default();
+        file.feed(r#"{"type":"task_started","payload":{"turn_id":"now"}}"#);
+        file.feed(
+            r#"{"type":"task_complete","payload":{"turn_id":"old","error":{"message":"failed"}}}"#,
+        );
+        assert_eq!(file.turn_state, TurnState::InProgress);
+        for (error, expected) in [
+            ("null", TurnState::Done),
+            (
+                r#"{"message":"failed"}"#,
+                TurnState::Failed {
+                    rate_limited: false,
+                },
+            ),
+            (
+                r#"{"codex_error_info":"usage_limit_exceeded"}"#,
+                TurnState::Failed { rate_limited: true },
+            ),
+            (
+                r#"{"codex_error_info":"rate_limit_exceeded"}"#,
+                TurnState::Failed { rate_limited: true },
+            ),
+        ] {
+            file.feed(&format!(r#"{{"type":"event_msg","payload":{{"type":"task_complete","turn_id":"now","error":{error}}}}}"#));
+            assert_eq!(file.turn_state, expected);
+        }
     }
 
     #[test]
