@@ -79,12 +79,16 @@ impl Tail {
                 true
             });
         }
-        self.first_cwd
-            .as_deref()
-            .filter(|cwd| matches_root(cwd, roots))?;
-        match &self.transcript {
-            Transcript::Claude(file) => file.session(),
-            Transcript::Codex(file) => file.session(),
+        let session = match &self.transcript {
+            Transcript::Claude(file) => file.session()?,
+            Transcript::Codex(file) => file.session()?,
+        };
+        match self.first_cwd.as_deref() {
+            Some(cwd) if matches_root(cwd, roots) => Some(session),
+            None if session.provider == Provider::Claude && session.parent_id.is_some() => {
+                Some(session)
+            }
+            _ => None,
         }
     }
 }
@@ -132,6 +136,10 @@ impl Scanner {
             self.worktrees_checked = Some(now);
         }
         let processes = Processes::refresh(&self.project_root);
+        self.snapshot(&processes, now)
+    }
+
+    fn snapshot(&mut self, processes: &Processes, now: Instant) -> Vec<Session> {
         let starter = self.starter.read(&self.project_root);
         if self
             .discovered
@@ -151,6 +159,7 @@ impl Scanner {
             live.entry(&record.session_id).or_default().push(record);
         }
         let mut claude = HashMap::new();
+        let mut pending = Vec::new();
         let mut codex = HashMap::new();
         let mut cli = HashSet::new();
         for (path, tail) in &mut self.files {
@@ -171,8 +180,14 @@ impl Scanner {
                         .as_deref()
                         .is_some_and(|id| live.contains_key(id));
                     let records = live.get(id.as_str()).map(Vec::as_slice).unwrap_or_default();
-                    session.proc_state =
-                        processes.claude_state(records, parent_listed, tail.modified);
+                    if session.parent_id.is_none() || !records.is_empty() {
+                        session.proc_state =
+                            processes.claude_state(records, parent_listed, tail.modified);
+                    }
+                    if tail.first_cwd.is_none() {
+                        pending.push(session);
+                        continue;
+                    }
                     claude.insert(id, session);
                 }
                 Provider::Codex => {
@@ -223,6 +238,7 @@ impl Scanner {
                 session.turn_state = TurnState::Done;
             }
         }
+        admit_children(&mut claude, pending);
         for entry in starter.roles {
             if let Some(session) = entry.session_id.and_then(|id| claude.get_mut(&id)) {
                 session.name = Some(entry.name);
@@ -246,7 +262,7 @@ impl Scanner {
             let session = codex
                 .get_mut(task.thread_id.as_ref().unwrap_or(&task.task_id))
                 .unwrap();
-            session.proc_state = worker_state(session.proc_state, task, &processes);
+            session.proc_state = worker_state(session.proc_state, task, processes);
         }
         match_terminals(&mut codex, &cli, &processes.interactive_cwds);
         inherit_parent_process_state(&mut codex);
@@ -285,19 +301,32 @@ impl Scanner {
     }
 }
 
-fn inherit_parent_process_state(sessions: &mut HashMap<String, Session>) {
-    let inherited: Vec<_> = sessions
-        .values()
-        .filter_map(|child| {
-            let parent = sessions.get(child.parent_id.as_deref()?)?;
-            Some((child.id.clone(), parent.proc_state))
+fn admit_children(sessions: &mut HashMap<String, Session>, pending: Vec<Session>) {
+    let admitted: Vec<_> = pending
+        .into_iter()
+        .filter(|s| {
+            s.parent_id
+                .as_ref()
+                .is_some_and(|id| sessions.contains_key(id))
         })
         .collect();
-    for (id, state) in inherited {
-        sessions
-            .get_mut(&id)
-            .expect("existing child session")
-            .proc_state = state;
+    for child in admitted {
+        sessions.entry(child.id.clone()).or_insert(child);
+    }
+}
+
+fn inherit_parent_process_state(sessions: &mut HashMap<String, Session>) {
+    for id in sessions.keys().cloned().collect::<Vec<_>>() {
+        let mut at = &sessions[&id];
+        let mut seen = HashSet::new();
+        while at.proc_state == ProcState::Unknown && seen.insert(&at.id) {
+            let Some(parent) = at.parent_id.as_ref().and_then(|p| sessions.get(p)) else {
+                break;
+            };
+            at = parent;
+        }
+        let state = at.proc_state;
+        sessions.get_mut(&id).unwrap().proc_state = state;
     }
 }
 
@@ -388,6 +417,30 @@ mod tests {
 
     fn fixture_roots() -> HashSet<PathBuf> {
         HashSet::from([PathBuf::from(r"C:\proj\demo")])
+    }
+
+    #[test]
+    fn snapshot_joins_only_children_of_in_scope_parents() {
+        let mut scanner = Scanner::new(Path::new(FIXTURES).join("proj/demo"));
+        scanner.roots = fixture_roots();
+        scanner.claude_home = Some(Path::new(FIXTURES).join("home/.claude"));
+        scanner.codex_home = None;
+        let rows = scanner.snapshot(&Processes::default(), Instant::now());
+        let child = rows.iter().find(|s| s.id == "abc123").unwrap();
+        assert!(rows.iter().any(|s| Some(&s.id) == child.parent_id.as_ref()));
+        let mut empty = HashMap::new();
+        admit_children(&mut empty, vec![child.clone()]);
+        assert!(empty.is_empty());
+        let home = std::env::temp_dir().join(format!("max-child-{}", std::process::id()));
+        let path = home.join("parent/subagents/agent-out.jsonl");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "{\"agentId\":\"out\",\"cwd\":\"elsewhere\"}\n").unwrap();
+        assert!(
+            Tail::new(Provider::Claude, &path)
+                .update(&home, &path, &scanner.roots)
+                .is_none()
+        );
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
@@ -525,12 +578,38 @@ mod tests {
         let child = Session {
             id: "child".into(),
             parent_id: Some(parent.id.clone()),
-            proc_state: ProcState::Dead,
+            proc_state: ProcState::Unknown,
             turn_state: TurnState::InProgress,
             ..parent.clone()
         };
         let mut sessions = HashMap::from([(parent.id.clone(), parent), (child.id.clone(), child)]);
+        for (id, parent) in [
+            ("grandchild", "child"),
+            ("a", "b"),
+            ("b", "a"),
+            ("missing", "absent"),
+            ("direct", "parent"),
+        ] {
+            sessions.insert(
+                id.into(),
+                Session {
+                    id: id.into(),
+                    parent_id: Some(parent.into()),
+                    proc_state: if id == "direct" {
+                        ProcState::Dead
+                    } else {
+                        ProcState::Unknown
+                    },
+                    ..TaskEntry::default().session()
+                },
+            );
+        }
         inherit_parent_process_state(&mut sessions);
+        assert_eq!(sessions["grandchild"].proc_state, ProcState::Alive);
+        assert_eq!(sessions["direct"].proc_state, ProcState::Dead);
+        for id in ["a", "b", "missing"] {
+            assert_eq!(sessions[id].proc_state, ProcState::Unknown);
+        }
         assert_eq!(sessions["child"].proc_state, ProcState::Alive);
         assert_eq!(sessions["child"].turn_state, TurnState::InProgress);
         assert_eq!(sessions["parent"].turn_state, TurnState::Done);
