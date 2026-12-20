@@ -2,7 +2,7 @@ use crate::{
     claude::{self, ClaudeFile, LiveRecord, path_within},
     codex::{self, CodexFile},
     model::{ProcState, Provider, Session, TurnState},
-    proc::{Processes, worktree_roots},
+    proc::{Processes, Tracking, worktree_roots},
     starter::{StarterReader, TaskEntry},
     store::{file_metadata, tail_lines},
 };
@@ -99,6 +99,7 @@ pub struct Scanner {
     rollouts: codex::Rollouts,
     files: HashMap<PathBuf, Tail>,
     names: HashMap<String, String>,
+    tracking: Tracking,
     starter: StarterReader,
 }
 
@@ -116,6 +117,7 @@ impl Scanner {
             rollouts: codex::Rollouts::default(),
             files: HashMap::new(),
             names: HashMap::new(),
+            tracking: Tracking::default(),
             starter: StarterReader::default(),
         }
     }
@@ -150,6 +152,7 @@ impl Scanner {
         }
         let mut claude = HashMap::new();
         let mut codex = HashMap::new();
+        let mut cli = HashSet::new();
         for (path, tail) in &mut self.files {
             let home = match tail.transcript {
                 Transcript::Claude(_) => self.claude_home.as_deref(),
@@ -176,9 +179,10 @@ impl Scanner {
                     if let Some(name) = self.names.get(&session.id) {
                         session.name.get_or_insert_with(|| name.clone());
                     }
-                    let is_exec = matches!(&tail.transcript, Transcript::Codex(file) if file.kind() == Some("exec"));
-                    session.proc_state =
-                        processes.codex_state(&session.id, is_exec, session.last_activity);
+                    if matches!(&tail.transcript, Transcript::Codex(file) if file.kind()==Some("cli"))
+                    {
+                        cli.insert(session.id.clone());
+                    }
                     codex.insert(session.id.clone(), session);
                 }
             }
@@ -227,32 +231,24 @@ impl Scanner {
         }
         inherit_parent_process_state(&mut claude);
 
-        // A terminal `codex` without `resume <id>` shows no thread id, so N such processes in this
-        // project mark the N most recently active top-level interactive threads as alive.
-        // shortcut: assumes the busiest threads are the open ones; read the thread from the process if that proves wrong
-        let open = processes
-            .interactive_cwds
-            .iter()
-            .filter(|cwd| {
-                cwd.to_str()
-                    .is_some_and(|cwd| matches_root(cwd, &self.roots))
-            })
-            .count();
-        let mut candidates: Vec<_> = codex
-            .values_mut()
-            .filter(|session| {
-                session.parent_id.is_none() && session.proc_state == ProcState::Unknown
-            })
-            .collect();
-        candidates.sort_unstable_by_key(|session| std::cmp::Reverse(session.last_activity));
-        for session in candidates.into_iter().take(open) {
-            session.proc_state = ProcState::Alive;
-        }
-
         for task in &starter.tasks {
-            let session = merge_task(&mut codex, task);
-            session.proc_state = worker_state(session.proc_state, &session.id, task, &processes);
+            merge_task(&mut codex, task);
         }
+        for session in codex.values_mut() {
+            session.proc_state = processes.codex_state(
+                &mut self.tracking,
+                &session.id,
+                session.task_id.as_deref(),
+                session.last_activity,
+            );
+        }
+        for task in &starter.tasks {
+            let session = codex
+                .get_mut(task.thread_id.as_ref().unwrap_or(&task.task_id))
+                .unwrap();
+            session.proc_state = worker_state(session.proc_state, task, &processes);
+        }
+        match_terminals(&mut codex, &cli, &processes.interactive_cwds);
         inherit_parent_process_state(&mut codex);
 
         let mut sessions: Vec<_> = claude.into_values().chain(codex.into_values()).collect();
@@ -337,25 +333,36 @@ fn merge_task<'a>(sessions: &'a mut HashMap<String, Session>, task: &TaskEntry) 
     session
 }
 
-fn worker_state(
-    current: ProcState,
-    id: &str,
-    task: &TaskEntry,
-    processes: &Processes,
-) -> ProcState {
-    if current == ProcState::Alive
-        || processes.task_ids.contains(&task.task_id)
-        || (processes.unreadable_exec_cwd && task.events_grew && task.events_end_nonterminal)
-    {
-        ProcState::Alive
-    } else {
-        match processes.codex_state(id, true, None) {
-            // An exec whose cwd could not be read may be this worker, still thinking.
-            ProcState::Dead if processes.unreadable_exec_cwd && task.events_end_nonterminal => {
-                ProcState::Unknown
-            }
-            state => state,
+fn match_terminals(
+    sessions: &mut HashMap<String, Session>,
+    cli: &HashSet<String>,
+    cwds: &[PathBuf],
+) {
+    for dir in cwds {
+        let Some(path) = dir.to_str() else { continue };
+        let mut candidates = sessions.values_mut().filter(|s| {
+            cli.contains(&s.id)
+                && s.parent_id.is_none()
+                && s.proc_state == ProcState::Unknown
+                && s.cwd
+                    .as_deref()
+                    .is_some_and(|cwd| path_within(cwd, dir) && path_within(path, Path::new(cwd)))
+        });
+        if let (Some(only), None) = (candidates.next(), candidates.next()) {
+            only.proc_state = ProcState::Alive;
         }
+    }
+}
+
+fn worker_state(current: ProcState, task: &TaskEntry, processes: &Processes) -> ProcState {
+    if processes.unreadable_exec_cwd && task.events_end_nonterminal && current != ProcState::Alive {
+        if task.events_grew {
+            ProcState::Alive
+        } else {
+            ProcState::Unknown
+        }
+    } else {
+        current
     }
 }
 
@@ -384,6 +391,29 @@ mod tests {
     }
 
     #[test]
+    fn terminals_need_a_unique_local_cli() {
+        let mut rows = HashMap::new();
+        for (id, cwd) in [("desktop", "b"), ("first", "a"), ("second", "a")] {
+            rows.insert(
+                id.to_string(),
+                Session {
+                    id: id.into(),
+                    cwd: Some(cwd.into()),
+                    ..TaskEntry::default().session()
+                },
+            );
+        }
+        let cli = HashSet::from(["first".into(), "second".into()]);
+        let dirs = [PathBuf::from("a"), PathBuf::from("b")];
+        match_terminals(&mut rows, &cli, &dirs);
+        assert!(rows.values().all(|s| s.proc_state == ProcState::Unknown));
+        rows.get_mut("first").unwrap().proc_state = ProcState::Alive;
+        match_terminals(&mut rows, &cli, &dirs);
+        assert_eq!(rows["second"].proc_state, ProcState::Alive);
+        assert_eq!(rows["desktop"].proc_state, ProcState::Unknown);
+    }
+
+    #[test]
     fn unreadable_exec_cwd_turns_dead_worker_into_unknown() {
         let task = TaskEntry {
             task_id: "TASK-001".into(),
@@ -392,7 +422,7 @@ mod tests {
         };
         let mut processes = Processes::default();
         let state = |processes: &Processes, task: &TaskEntry| {
-            worker_state(ProcState::Unknown, "id", task, processes)
+            worker_state(ProcState::Dead, task, processes)
         };
         assert_eq!(state(&processes, &task), ProcState::Dead);
         processes.unreadable_exec_cwd = true;

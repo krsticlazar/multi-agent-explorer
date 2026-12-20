@@ -3,7 +3,7 @@ use crate::{
     model::ProcState,
 };
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     env,
     ffi::{OsStr, OsString},
     path::{Component, Path, PathBuf},
@@ -12,14 +12,17 @@ use std::{
 };
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
-// Leave recently active interactive threads unresolved when no process can be matched.
-const CODEX_INTERACTIVE_TIMEOUT: Duration = Duration::from_secs(3600);
+#[derive(Default)]
+pub struct Tracking {
+    // Exact matches only. A later activity change invalidates an old exit.
+    matched: HashMap<String, (u32, Option<SystemTime>)>,
+}
 
 #[derive(Default)]
 pub struct Processes {
     system: Option<System>,
     pub resume_ids: HashSet<String>,
-    pub task_ids: HashSet<String>,
+    pids: HashMap<String, u32>,
     pub unreadable_exec_cwd: bool,
     /// Working folders of interactive `codex` terminal sessions with no `resume <id>` on their command line.
     pub interactive_cwds: Vec<PathBuf>,
@@ -33,7 +36,9 @@ impl Processes {
         // sysinfo exposes name, start time and parent in its basic enumeration.
         // Command lines and cwd require a separate, PID-filtered refresh.
         let basic = ProcessRefreshKind::nothing().without_tasks();
-        system.refresh_processes_specifics(ProcessesToUpdate::All, true, basic);
+        if system.refresh_processes_specifics(ProcessesToUpdate::All, true, basic) == 0 {
+            return Self::default();
+        }
         let targets: Vec<_> = system
             .processes()
             .values()
@@ -42,7 +47,7 @@ impl Processes {
             .collect();
         system.refresh_processes_specifics(
             ProcessesToUpdate::Some(&targets),
-            true,
+            false,
             basic
                 .with_cmd(UpdateKind::Always)
                 .with_cwd(UpdateKind::Always),
@@ -52,10 +57,16 @@ impl Processes {
         let tasks_root = normalize(&project_root.join(".runtime/tasks"));
         for process in targets.into_iter().filter_map(|pid| system.process(pid)) {
             if agent_process(process.name()) {
-                snapshot.add_exec(process.cmd(), process.cwd(), &tasks_root);
+                snapshot.add_exec(
+                    process.pid().as_u32(),
+                    process.cmd(),
+                    process.cwd(),
+                    &tasks_root,
+                );
                 if interactive_codex(process.name(), process.cmd()) {
-                    // `codex resume <id>` names its thread; only id-less terminals use the N-most-recent rule.
+                    // `codex resume <id>` names its thread; only id-less terminals need cwd matching.
                     if let Some(id) = resume_id(process.cmd()) {
+                        snapshot.pids.insert(id.clone(), process.pid().as_u32());
                         snapshot.resume_ids.insert(id);
                     } else if let Some(cwd) = process.cwd() {
                         snapshot.interactive_cwds.push(cwd.to_path_buf());
@@ -67,13 +78,14 @@ impl Processes {
         snapshot
     }
 
-    fn add_exec(&mut self, args: &[OsString], cwd: Option<&Path>, tasks_root: &Path) {
+    fn add_exec(&mut self, pid: u32, args: &[OsString], cwd: Option<&Path>, tasks_root: &Path) {
         // Skip the program itself; the arguments of interest follow `exec`.
         let Some(exec) = args.iter().skip(1).position(|arg| arg == "exec") else {
             return;
         };
         let args = &args[exec + 2..];
         if let Some(id) = resume_id(args) {
+            self.pids.insert(id.clone(), pid);
             self.resume_ids.insert(id);
         }
         let Some(cwd) = cwd else {
@@ -84,7 +96,7 @@ impl Processes {
             if pair[0] == "-o"
                 && let Some(id) = output_task(cwd, Path::new(&pair[1]), tasks_root)
             {
-                self.task_ids.insert(id);
+                self.pids.insert(id, pid);
             }
         }
     }
@@ -123,21 +135,31 @@ impl Processes {
 
     pub fn codex_state(
         &self,
+        tracking: &mut Tracking,
         id: &str,
-        is_exec: bool,
-        last_activity: Option<SystemTime>,
+        task: Option<&str>,
+        activity: Option<SystemTime>,
     ) -> ProcState {
-        if self.resume_ids.contains(id) {
-            ProcState::Alive
-        } else if is_exec
-            || last_activity
-                .and_then(|time| time.elapsed().ok())
-                .is_some_and(|age| age > CODEX_INTERACTIVE_TIMEOUT)
+        if let Some(&pid) = self
+            .pids
+            .get(id)
+            .or_else(|| task.and_then(|key| self.pids.get(key)))
         {
-            ProcState::Dead
-        } else {
-            ProcState::Unknown
+            tracking.matched.insert(id.to_owned(), (pid, activity));
+            return ProcState::Alive;
         }
+        let (Some(system), Some(&(pid, previous))) = (&self.system, tracking.matched.get(id))
+        else {
+            return ProcState::Unknown;
+        };
+        if system.process(Pid::from_u32(pid)).is_some() {
+            return ProcState::Unknown;
+        }
+        if previous != activity {
+            tracking.matched.remove(id);
+            return ProcState::Unknown;
+        }
+        ProcState::Dead
     }
 }
 
@@ -182,8 +204,10 @@ fn filetime_seconds(filetime: Option<&str>) -> Option<u64> {
 /// The native `codex` binary running the terminal UI. The npm `node` wrapper is skipped so one
 /// session counts once, and server or exec subcommands are not terminal sessions.
 fn interactive_codex(name: &OsStr, args: &[OsString]) -> bool {
-    name.to_str()
-        .is_some_and(|name| matches!(name.to_ascii_lowercase().as_str(), "codex" | "codex.exe"))
+    !args.is_empty()
+        && name
+            .to_str()
+            .is_some_and(|name| matches!(name.to_ascii_lowercase().as_str(), "codex" | "codex.exe"))
         && !args.iter().skip(1).any(|arg| {
             arg.to_str().is_some_and(|arg| {
                 matches!(
@@ -310,6 +334,7 @@ mod tests {
 
     #[test]
     fn only_terminal_codex_counts_as_interactive() {
+        assert!(!interactive_codex(OsStr::new("codex"), &[]));
         let args = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
         assert!(interactive_codex(
             OsStr::new("codex.exe"),
@@ -362,21 +387,26 @@ mod tests {
     }
 
     #[test]
-    fn unmatched_codex_execs_and_interactive_threads_inactive_over_an_hour_count_as_dead() {
-        let mut processes = Processes::default();
-        let now = SystemTime::now();
-        let recent = Some(now - Duration::from_secs(3590));
-        let old = Some(now - Duration::from_secs(3601));
-        assert_eq!(processes.codex_state("id", true, None), ProcState::Dead);
-        assert_eq!(processes.codex_state("id", true, recent), ProcState::Dead);
-        assert_eq!(processes.codex_state("id", false, old), ProcState::Dead);
+    fn only_a_tracked_exit_proves_death() {
+        let mut p = Processes::default();
+        let mut tracking = Tracking::default();
+        let old = Some(UNIX_EPOCH);
+        let mut state =
+            |p: &Processes, time| p.codex_state(&mut tracking, "id", Some("TASK-001"), time);
+        assert_eq!(state(&p, old), ProcState::Unknown);
+        p.pids.insert("TASK-001".into(), 123);
+        assert_eq!(state(&p, old), ProcState::Alive);
+        p.pids.clear();
+        assert_eq!(state(&p, old), ProcState::Unknown);
+        p.system = Some(System::new().unwrap());
+        let mut session = crate::starter::TaskEntry::default().session();
+        session.turn_state = crate::model::TurnState::InProgress;
+        session.proc_state = state(&p, old);
         assert_eq!(
-            processes.codex_state("id", false, recent),
-            ProcState::Unknown
+            crate::status::display_status(&session),
+            crate::model::Status::Interrupted
         );
-        processes.resume_ids.insert("id".into());
-        assert_eq!(processes.codex_state("id", true, old), ProcState::Alive);
-        assert_eq!(processes.codex_state("id", false, old), ProcState::Alive);
+        assert_eq!(state(&p, Some(SystemTime::now())), ProcState::Unknown);
     }
 
     #[test]
@@ -417,13 +447,18 @@ mod tests {
         let args = |line: &str| line.split(' ').map(OsString::from).collect::<Vec<_>>();
         let mut processes = Processes::default();
         processes.add_exec(
+            123,
             &args("node codex.js exec -o .runtime/tasks/TASK-001/report.md -- -o x/TASK-002/r"),
             Some(Path::new("/demo")),
             tasks,
         );
-        assert_eq!(processes.task_ids, HashSet::from(["TASK-001".to_owned()]));
+        assert_eq!(
+            processes.pids,
+            HashMap::from([("TASK-001".to_owned(), 123)])
+        );
         assert!(!processes.unreadable_exec_cwd);
         processes.add_exec(
+            123,
             &args("codex exec resume AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"),
             None,
             tasks,
@@ -435,7 +470,7 @@ mod tests {
         );
         assert!(processes.unreadable_exec_cwd);
         let mut processes = Processes::default();
-        processes.add_exec(&args("exec -o .runtime/tasks/TASK-001/r"), None, tasks);
+        processes.add_exec(123, &args("exec -o .runtime/tasks/TASK-001/r"), None, tasks);
         assert!(!processes.unreadable_exec_cwd);
     }
 
