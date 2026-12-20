@@ -151,7 +151,7 @@ Done 2026-12-16 (reviewed, PASS): a parent sorts by the newest activity in its s
 Done on `astra-fixes` (MAX audit, 2026-12-20)
 - Workspace saves check destination paths before writing, lock and reload the latest list, then replace it atomically. Failed edits show an error and can be retried (H1, M7).
 - Codex distinguishes successful, failed and rate-limited turns, keeps branch and thread settings current, and applies renames in append order (H2, M9, L1).
-- Process tracking distinguishes a verified exit from a missing sample. After exact matches, N anonymous terminals in a folder claim its N newest eligible CLI threads. A tie at the cutoff leaves the match unresolved. With a good process sample, an unclaimed thread silent for over an hour is treated as dead so finished turns show Completed after restart (H3, H4, reviewer commit `241c819`).
+- Process tracking distinguishes a verified exit from a missing sample. After exact matches, N anonymous terminals in a folder claim its N newest eligible CLI threads. A tie at the cutoff leaves the tied matches unresolved. With a good process sample, an unclaimed thread silent for over an hour is treated as dead so finished turns show Completed after restart (H3, H4, reviewer commit `241c819`).
 - Claude children without a working directory join through an in-scope parent. Process evidence passes down the family tree without replacing a child's turn state (M1, M2).
 - Discovery reuses transcript offsets, checks older rollouts for activity and resets state on file replacement. Index and report caches skip unchanged inputs. JSONL reads skip records over 8 MiB and resume at the next newline (M3, M4, M5, M11).
 - Starter retries and usage totals follow attempt and message evidence. Pending workers keep their selection and gain thread actions when an ID arrives (H5, M10, M8).
@@ -159,10 +159,26 @@ Done on `astra-fixes` (MAX audit, 2026-12-20)
 - Sessions reuses tree order and renders visible rows. Local dates use each event's time zone offset. Overview counts plan status rows independently of step numbers (M12, M13, L2).
 - Path tests follow native separator rules. CI includes Apple silicon and Intel macOS. Release workflows package Unix binaries in tar archives, and the README identifies v0.1.1 as Windows x86-64 only (H6, M14).
 
-Open
-- Anonymous terminals, including named resumes and `resume --last`, can still match the wrong thread. The one-hour cutoff is a heuristic. Test live process sampling and dashboard refresh end to end. Automated coverage uses synthetic snapshots.
-- Older rollouts outside the active set are checked in rotating batches. Replacement checks sample the header and previous file end, so a middle-only rewrite can escape detection. A pending OS read can finish after the dashboard closes.
-- Verify multi-window saves under contention, native scrolling and the folder picker. Run Linux and macOS tests and launch checks when Actions is available again. Both v0.1.0 and v0.1.1 shipped for Windows only on 2026-12-16. The v0.1.1 release added the executable and window icons and an OpenGL startup error dialog.
+Done on `astra-fixes` (2026-12-21)
+- `887bf1b` makes plain, uniquely indexed named resumes prefer eligible visible CLI threads in the same working directory. UUID matches retain priority. Two anonymous terminals retain clear matches above a tied cutoff.
+- `9041c7b` tests `Scanner::tick` end to end with synthetic process facts, roots and clocks across restart, including the one-hour boundary, a failed sample and discovery refresh. Live session count comparisons are separate checks.
+- `8c2b147` tests concurrent workspace additions and removals with 24 threads synchronized by a barrier, using an isolated temporary config directory.
+
+Accepted limitations
+- `resume --last`, unresolved named resumes and ID-less same-folder recency matches may assign the wrong thread because they lack a stable ID.
+- With a good process sample, the one-hour rule for unclaimed threads restores Completed after restart even without evidence of exit.
+- Rotating batches of 128 older rollouts trade discovery delay for bounded metadata reads.
+- Middle-only rewrites preserving sampled regions may escape detection because rereading the full prefix would defeat incremental tailing.
+- An in-flight OS read can finish after close or refresh because blocking I/O cannot be portably cancelled. No subsequent poll is made.
+
+Manual reviewer checks
+- Verify native scrolling and the folder picker by hand, without GUI automation.
+
+Platform
+- Linux and macOS testing postponed.
+
+Release history
+- Both v0.1.0 and v0.1.1 shipped for Windows only on 2026-12-16. The v0.1.1 release added the executable and window icons and an OpenGL startup error dialog.
 
 ## Decisions
 - 2026-12-20: New agent workflow. Codex `gpt-6.3-astra` (high) orchestrates only: it confirms each problem, writes a short brief (files, failing test, direction) and delegates implementation to native `gpt-6.2-sol` (medium) coworkers. Astra reviews the diff, runs checks plus a real-data `--dump` comparison against main, then commits and pushes. Reviews default to Sol medium; Astra high only for risky status or persistence logic. Astra does not write production code itself. Reason: the audit run had Astra write everything and delegate only reviews, which cost most of the Codex quota.
