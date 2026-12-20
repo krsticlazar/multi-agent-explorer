@@ -25,6 +25,7 @@ struct Tail {
     transcript: Transcript,
     first_cwd: Option<String>,
     continuity: crate::store::Continuity,
+    polled: Option<crate::store::Stamp>,
     offset: u64,
     modified: Option<SystemTime>,
 }
@@ -39,6 +40,7 @@ impl Tail {
             transcript,
             first_cwd: None,
             continuity: Default::default(),
+            polled: None,
             offset: 0,
             modified: None,
         }
@@ -63,8 +65,8 @@ impl Tail {
             return None;
         }
         self.modified = metadata.modified().ok();
-        if metadata.len() > self.offset {
-            let _ = tail_lines(path, &mut self.offset, |line| {
+        if metadata.len() > self.offset && self.polled != self.continuity.stamp {
+            tail_lines(path, &mut self.offset, |line| {
                 let cwd = match &mut self.transcript {
                     Transcript::Claude(file) => {
                         file.feed(line);
@@ -83,7 +85,15 @@ impl Tail {
                         .is_none_or(|cwd| matches_root(cwd, roots));
                 }
                 true
-            });
+            })
+            .ok()?;
+            if self
+                .first_cwd
+                .as_deref()
+                .is_none_or(|cwd| matches_root(cwd, roots))
+            {
+                self.polled = self.continuity.stamp;
+            }
         }
         let session = match &self.transcript {
             Transcript::Claude(file) => file.session()?,
@@ -109,7 +119,7 @@ pub struct Scanner {
     history_cursor: Option<usize>,
     rollouts: codex::Rollouts,
     files: HashMap<PathBuf, Tail>,
-    names: HashMap<String, String>,
+    names: codex::Names,
     tracking: Tracking,
     starter: StarterReader,
 }
@@ -128,7 +138,7 @@ impl Scanner {
             history_cursor: None,
             rollouts: codex::Rollouts::default(),
             files: HashMap::new(),
-            names: HashMap::new(),
+            names: codex::Names::default(),
             tracking: Tracking::default(),
             starter: StarterReader::default(),
         }
@@ -199,7 +209,7 @@ impl Scanner {
                     claude.insert(id, session);
                 }
                 Provider::Codex => {
-                    if let Some(name) = self.names.get(&session.id) {
+                    if let Some(name) = self.names.entries.get(&session.id) {
                         session.name.get_or_insert_with(|| name.clone());
                     }
                     if matches!(&tail.transcript, Transcript::Codex(file) if file.kind()==Some("cli"))
@@ -333,7 +343,7 @@ impl Scanner {
                         .unwrap_or_else(|| Tail::new(Provider::Codex, path))
                 });
             }
-            self.names = codex::thread_names(home);
+            let _ = self.names.refresh(home);
         }
     }
 }

@@ -100,6 +100,35 @@ impl Continuity {
     }
 }
 
+// Discard oversized records through the next newline. Keep an incomplete
+// record uncommitted so no suffix can be mistaken for a separate event.
+const LIMIT: usize = 8 * 1024 * 1024;
+pub fn read_line(reader: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<usize> {
+    line.clear();
+    let mut count = 0;
+    loop {
+        let buf = reader.fill_buf()?;
+        if buf.is_empty() {
+            return Ok(count);
+        }
+        let end = buf.iter().position(|&b| b == b'\n');
+        let n = end.map_or(buf.len(), |i| i + 1);
+        count += n;
+        if count <= LIMIT {
+            line.extend_from_slice(&buf[..n]);
+        } else {
+            line.clear();
+            if end.is_some() {
+                line.push(b'\n');
+            }
+        }
+        reader.consume(n);
+        if end.is_some() {
+            return Ok(count);
+        }
+    }
+}
+
 // The caller checks store ancestry before opening a file for tailing.
 pub fn tail_lines(
     path: &Path,
@@ -110,12 +139,14 @@ pub fn tail_lines(
     reader.seek(SeekFrom::Start(*offset))?;
     let mut line = Vec::new();
     loop {
-        line.clear();
-        let read = reader.read_until(b'\n', &mut line)?;
+        let read = read_line(&mut reader, &mut line)?;
         if line.last() != Some(&b'\n') {
             return Ok(());
         }
         *offset += read as u64;
+        if read > LIMIT {
+            continue;
+        }
         if !feed(
             std::str::from_utf8(&line)
                 .unwrap_or_default()
@@ -123,5 +154,33 @@ pub fn tail_lines(
         ) {
             return Ok(());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    #[test]
+    fn partial_and_oversized_records_recover_at_newlines() {
+        let path = std::env::temp_dir().join(format!("max-large-{}", std::process::id()));
+        fs::write(&path, vec![b'x'; 4 * 1024 * 1024]).unwrap();
+        let mut offset = 0;
+        tail_lines(&path, &mut offset, |_| panic!()).unwrap();
+        assert_eq!(offset, 0);
+        let mut file = File::options().append(true).open(&path).unwrap();
+        file.write_all(b"\n").unwrap();
+        file.write_all(&vec![b'y'; 8 * 1024 * 1024 + 1]).unwrap();
+        file.write_all(b"\nnext\n").unwrap();
+        drop(file);
+        let mut sizes = Vec::new();
+        tail_lines(&path, &mut offset, |line| {
+            sizes.push(line.len());
+            true
+        })
+        .unwrap();
+        tail_lines(&path, &mut offset, |_| panic!()).unwrap();
+        fs::remove_file(path).unwrap();
+        assert_eq!(sizes, [4 * 1024 * 1024, 4]);
     }
 }

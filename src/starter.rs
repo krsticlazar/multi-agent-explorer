@@ -107,6 +107,7 @@ impl TaskEntry {
 #[derive(Default)]
 pub struct StarterReader {
     events: HashMap<String, TaskEvents>,
+    reports: HashMap<String, (store::Stamp, Option<TaskState>)>,
 }
 
 #[derive(Default)]
@@ -116,11 +117,36 @@ struct TaskEvents {
     continuity: store::Continuity,
 }
 
+fn report_status(path: &Path) -> std::io::Result<Option<TaskState>> {
+    let mut reader = std::io::BufReader::new(fs::File::open(path)?);
+    let mut line = Vec::new();
+    let mut text = String::new();
+    let mut count = 0;
+    while count < 5 {
+        let bytes = store::read_line(&mut reader, &mut line)?;
+        if bytes == 0 {
+            break;
+        }
+        if bytes > line.len() {
+            // Discarded records still consume a slot in the report header.
+            count += 1;
+            continue;
+        }
+        let value = std::str::from_utf8(&line).map_err(std::io::Error::other)?;
+        if !value.trim().is_empty() {
+            text.push_str(value);
+            count += 1;
+        }
+    }
+    Ok(crate::model::parse_task_status(&text))
+}
+
 impl StarterReader {
     pub fn read(&mut self, project_root: &Path) -> StarterInfo {
         let runtime = project_root.join(".runtime");
         if !store::entry_metadata(&runtime).is_some_and(|metadata| metadata.is_dir()) {
             self.events.clear();
+            self.reports.clear();
             return StarterInfo::default();
         }
 
@@ -150,6 +176,7 @@ impl StarterReader {
             .filter(|metadata| metadata.is_dir())
             .and_then(|_| fs::read_dir(&tasks_root).ok());
         let mut tasks = Vec::new();
+        let mut reports = std::mem::take(&mut self.reports);
         let mut previous = std::mem::take(&mut self.events);
         for entry in entries.into_iter().flatten().flatten() {
             let task_dir = entry.path();
@@ -164,9 +191,18 @@ impl StarterReader {
                 ..TaskEntry::default()
             });
             let report_path = task_dir.join("report.md");
-            task.task_state = store::file_metadata(&runtime, &report_path)
-                .and_then(|_| fs::read_to_string(report_path).ok())
-                .and_then(|report| crate::model::parse_task_status(&report));
+            if let Some(meta) = store::file_metadata(&runtime, &report_path) {
+                let stamp = store::Stamp::new(&meta);
+                let status = reports
+                    .remove(&task_id)
+                    .filter(|(old, _)| *old == stamp && meta.modified().is_ok())
+                    .map(|(_, s)| s)
+                    .or_else(|| report_status(&report_path).ok());
+                if let Some(status) = status {
+                    task.task_state = status;
+                    self.reports.insert(task_id.clone(), (stamp, status));
+                }
+            }
             let events_path = task_dir.join("events.jsonl");
             if let Some(metadata) = store::file_metadata(&runtime, &events_path) {
                 let mut events = previous.remove(&task_id).unwrap_or_default();
@@ -260,6 +296,34 @@ mod tests {
 
     fn demo() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/proj/demo")
+    }
+
+    #[test]
+    fn discarded_report_lines_still_count() {
+        let path = std::env::temp_dir().join(format!("max-report-{}", std::process::id()));
+        fs::write(
+            &path,
+            format!(
+                "{}\na\nb\nc\nd\nSTATUS: FAILED\n",
+                "x".repeat(8 * 1024 * 1024)
+            ),
+        )
+        .unwrap();
+        assert_eq!(report_status(&path).unwrap(), None);
+        fs::write(&path, b"\xff\nSTATUS: FAILED\n").unwrap();
+        assert!(report_status(&path).is_err());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn warm_reports_reuse_the_cached_status() {
+        let mut reader = StarterReader::default();
+        let _ = reader.read(&demo());
+        reader.reports.get_mut("TASK-001").unwrap().1 = Some(TaskState::Question);
+        assert_eq!(
+            reader.read(&demo()).tasks[0].task_state,
+            Some(TaskState::Question)
+        );
     }
 
     #[test]

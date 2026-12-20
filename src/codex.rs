@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::{
     collections::HashMap,
     env, fs,
-    io::{BufRead, BufReader},
+    io::BufReader,
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -34,20 +34,27 @@ struct RolloutDay {
 impl Rollouts {
     pub fn discover(&mut self, home: &Path) {
         let days: Vec<_> = date_folders(home).collect();
+        let mut changed = self.days != days;
         let mut previous = std::mem::take(&mut self.cached);
         for (i, day) in days.iter().enumerate() {
             let modified = store::entry_metadata(day).and_then(|metadata| metadata.modified().ok());
             // Directory mtimes can lag on NTFS, so the two newest days are always relisted.
-            if let Some(cached) = previous.remove(day)
+            let old = previous.remove(day);
+            if let Some(cached) = old.as_ref()
                 && i >= 2
                 && modified.is_some()
                 && cached.modified == modified
             {
-                self.cached.insert(day.clone(), cached);
+                self.cached.insert(day.clone(), old.unwrap());
             } else if let Some(files) = files_in_day(day) {
+                changed |= old.is_none_or(|cached| cached.files != files);
                 self.cached
                     .insert(day.clone(), RolloutDay { modified, files });
             }
+        }
+        changed |= self.cached.len() != days.len();
+        if !changed {
+            return;
         }
         self.days = days;
 
@@ -141,27 +148,41 @@ fn files_in_day(path: &Path) -> Option<Vec<PathBuf>> {
     Some(files)
 }
 
-pub fn thread_names(home: &Path) -> HashMap<String, String> {
-    let path = home.join("session_index.jsonl");
-    if store::file_metadata(home, &path).is_none() {
-        return HashMap::new();
-    }
-    let Ok(file) = fs::File::open(path) else {
-        return HashMap::new();
-    };
-    let mut names = HashMap::new();
-    for line in BufReader::new(file).split(b'\n').map_while(Result::ok) {
-        let Ok(row) = serde_json::from_slice::<Value>(&line) else {
-            continue;
+#[derive(Default)]
+pub struct Names {
+    stamp: Option<store::Stamp>,
+    pub entries: HashMap<String, String>,
+}
+
+impl Names {
+    pub fn refresh(&mut self, home: &Path) -> std::io::Result<()> {
+        let path = home.join("session_index.jsonl");
+        let Some(meta) = store::file_metadata(home, &path) else {
+            *self = Self::default();
+            return Ok(());
         };
-        if let (Some(id), Some(name)) = (row["id"].as_str(), row["thread_name"].as_str())
-            && !id.trim().is_empty()
-            && !name.trim().is_empty()
-        {
-            names.insert(id.to_owned(), name.to_owned());
+        let stamp = store::Stamp::new(&meta);
+        if self.stamp == Some(stamp) && meta.modified().is_ok() {
+            return Ok(());
         }
+        let mut reader = BufReader::new(fs::File::open(path)?);
+        let mut line = Vec::new();
+        let mut names = HashMap::new();
+        while store::read_line(&mut reader, &mut line)? != 0 {
+            let Ok(row) = serde_json::from_slice::<Value>(&line) else {
+                continue;
+            };
+            if let (Some(id), Some(name)) = (row["id"].as_str(), row["thread_name"].as_str())
+                && !id.trim().is_empty()
+                && !name.trim().is_empty()
+            {
+                names.insert(id.to_owned(), name.to_owned());
+            }
+        }
+        self.entries = names;
+        self.stamp = Some(stamp);
+        Ok(())
     }
-    names
 }
 
 #[derive(Default)]
@@ -595,7 +616,12 @@ mod tests {
 
     #[test]
     fn takes_the_last_usable_thread_name() {
-        assert!(thread_names(&fixture_home()).contains_key(COMPLETED));
+        let mut names = Names::default();
+        names.refresh(&fixture_home()).unwrap();
+        assert!(names.entries.contains_key(COMPLETED));
+        let address = names.entries[COMPLETED].as_ptr();
+        names.refresh(&fixture_home()).unwrap();
+        assert_eq!(address, names.entries[COMPLETED].as_ptr());
         let home = TempHome::new("index");
         fs::write(
             home.0.join("session_index.jsonl"),
@@ -607,10 +633,8 @@ mod tests {
                 "invalid row\n",
             ),
         ).unwrap();
-        assert_eq!(
-            thread_names(&home.0).get("test").map(String::as_str),
-            Some("old")
-        );
-        assert_eq!(thread_names(&home.0)["other"], "final");
+        names.refresh(&home.0).unwrap();
+        assert_eq!(names.entries.get("test").map(String::as_str), Some("old"));
+        assert_eq!(names.entries["other"], "final");
     }
 }
