@@ -44,7 +44,6 @@ pub struct App {
     sessions: Vec<Session>,
     plan: Option<overview::PlanProgress>,
     last_refresh: Option<SystemTime>,
-    utc_offset: Option<i64>,
     scan_error: Option<ScanError>,
     selected: Option<(Provider, String)>,
     filters: explorer::List,
@@ -77,7 +76,6 @@ impl App {
             sessions: Vec::new(),
             plan: None,
             last_refresh: None,
-            utc_offset: None,
             scan_error: None,
             selected: None,
             filters: explorer::List::default(),
@@ -119,7 +117,8 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if let Some(time) = self.last_refresh {
                     let clock = |time| {
-                        localtime::clock(localtime::seconds(time, self.utc_offset), self.utc_offset)
+                        let offset = localtime::utc_offset(time);
+                        localtime::clock(localtime::seconds(time, offset), offset)
                     };
                     // The UI repaints every second, so the current time ticks; the scan time is on hover.
                     ui.label(RichText::new(clock(SystemTime::now())).monospace().weak())
@@ -219,8 +218,6 @@ impl eframe::App for App {
                     self.sessions = sessions;
                     self.plan = plan;
                     self.last_refresh = Some(time);
-                    // shortcut: offset is read once per refresh; DST edge minutes may be off, upgrade if it matters
-                    self.utc_offset = localtime::utc_offset();
                     self.scan_error = None;
                 }
                 Ok(None) => self.scan_error = Some(ScanError::UnreadableFolder),
@@ -285,14 +282,13 @@ impl eframe::App for App {
                     self.scan_error.as_ref().map_or(Ok(self.last_refresh), Err),
                     &mut self.selected,
                     &mut self.filters,
-                    self.utc_offset,
                 );
             });
         let details = egui::Frame::new()
             .fill(theme::SURFACE)
             .inner_margin(egui::Margin::symmetric(24, theme::PANEL));
         CentralPanel::default().frame(details).show(ui, |ui| {
-            explorer::session_details(ui, &self.sessions, self.selected.as_ref(), self.utc_offset)
+            explorer::session_details(ui, &self.sessions, self.selected.as_ref())
         });
     }
 }

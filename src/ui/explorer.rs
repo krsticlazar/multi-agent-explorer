@@ -9,7 +9,7 @@ use std::{
 use eframe::egui::{self, Align, Label, Layout, RichText, ScrollArea};
 
 use crate::{
-    localtime,
+    localtime::{self, formatted_time},
     model::{Provider, Session, Status, Tokens},
     status::display_status,
 };
@@ -162,7 +162,6 @@ pub(super) fn session_list(
     refresh: Result<Option<SystemTime>, &ScanError>,
     selected: &mut Option<Selection>,
     list: &mut List,
-    utc_offset: Option<i64>,
 ) {
     list.filters.show(ui, sessions);
     ui.add_space(f32::from(theme::PANEL));
@@ -186,7 +185,8 @@ pub(super) fn session_list(
         ui.label("No matching sessions");
         return;
     }
-    let today = localtime::seconds(SystemTime::now(), utc_offset).div_euclid(86_400);
+    let now = SystemTime::now();
+    let today = localtime::seconds(now, localtime::utc_offset(now)).div_euclid(86_400);
     ScrollArea::vertical().id_salt("sessions_scroll").show_rows(
         ui,
         48.0,
@@ -203,7 +203,7 @@ pub(super) fn session_list(
                     &name,
                     depth,
                     today,
-                    utc_offset,
+                    session.last_activity.and_then(localtime::utc_offset),
                     is_selected(selected.as_ref(), session),
                 ) {
                     *selected = Some((session.provider, session.id.clone()));
@@ -325,7 +325,6 @@ pub(super) fn session_details(
     ui: &mut egui::Ui,
     sessions: &[Session],
     selected: Option<&Selection>,
-    utc_offset: Option<i64>,
 ) {
     let Some(session) = sessions
         .iter()
@@ -350,10 +349,10 @@ pub(super) fn session_details(
             &session.id,
         ))
         .auto_shrink([false, false])
-        .show(ui, |ui| show_details(ui, session, utc_offset));
+        .show(ui, |ui| show_details(ui, session));
 }
 
-fn show_details(ui: &mut egui::Ui, session: &Session, utc_offset: Option<i64>) {
+fn show_details(ui: &mut egui::Ui, session: &Session) {
     let provider = provider_name(session.provider);
     let id = present(Some(&session.id));
     for (label, value) in [
@@ -389,7 +388,7 @@ fn show_details(ui: &mut egui::Ui, session: &Session, utc_offset: Option<i64>) {
         ("Start time", session.start),
         ("Last activity", session.last_activity),
     ] {
-        let time = time.map(|time| formatted_time(time, None, utc_offset));
+        let time = time.map(|time| formatted_time(time, None, localtime::utc_offset(time)));
         field(ui, label, time.as_deref());
     }
     field(
@@ -600,28 +599,6 @@ fn formatted_duration(start: Option<SystemTime>, last_activity: Option<SystemTim
     } else {
         format!("{:02}m {:02}s", seconds / 60, seconds % 60)
     }
-}
-
-fn formatted_time(time: SystemTime, today: Option<i128>, utc_offset: Option<i64>) -> String {
-    let seconds = localtime::seconds(time, utc_offset);
-    let day = seconds.div_euclid(86_400);
-    let clock = localtime::clock(seconds, utc_offset);
-    if today == Some(day) {
-        return clock;
-    }
-
-    // Shift to a March-based Gregorian calendar so the leap day ends the year.
-    let days = day + 719_468;
-    let era = days.div_euclid(146_097);
-    let day_of_era = days.rem_euclid(146_097);
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let march_month = (5 * day_of_year + 2) / 153;
-    let date = day_of_year - (153 * march_month + 2) / 5 + 1;
-    let month = (march_month + 2) % 12 + 1;
-    let year = era * 400 + year_of_era + i128::from(month <= 2);
-    format!("{year:04}-{month:02}-{date:02} {clock}")
 }
 
 #[cfg(test)]
