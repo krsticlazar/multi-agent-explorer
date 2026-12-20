@@ -1,6 +1,7 @@
 use crate::{
     localtime::parse_timestamp,
     model::{ProcState, Provider, Session, Tokens, TurnState},
+    scan::Source,
     store,
 };
 use serde_json::Value;
@@ -32,12 +33,14 @@ struct RolloutDay {
 }
 
 impl Rollouts {
-    pub fn discover(&mut self, home: &Path) {
-        let days: Vec<_> = date_folders(home).collect();
+    pub fn discover(&mut self, home: &Path, source: &Source) {
+        let days: Vec<_> = date_folders(home, source).collect();
         let mut changed = self.days != days;
         let mut previous = std::mem::take(&mut self.cached);
         for (i, day) in days.iter().enumerate() {
-            let modified = store::entry_metadata(day).and_then(|metadata| metadata.modified().ok());
+            let modified = source
+                .entry(day)
+                .and_then(|metadata| metadata.modified().ok());
             // Directory mtimes can lag on NTFS, so the two newest days are always relisted.
             let old = previous.remove(day);
             if let Some(cached) = old.as_ref()
@@ -46,7 +49,7 @@ impl Rollouts {
                 && cached.modified == modified
             {
                 self.cached.insert(day.clone(), old.unwrap());
-            } else if let Some(files) = files_in_day(day) {
+            } else if let Some(files) = files_in_day(day, source) {
                 changed |= old.is_none_or(|cached| cached.files != files);
                 self.cached
                     .insert(day.clone(), RolloutDay { modified, files });
@@ -97,22 +100,22 @@ impl Rollouts {
     }
 }
 
-fn date_folders(home: &Path) -> impl Iterator<Item = PathBuf> {
+fn date_folders(home: &Path, source: &Source) -> impl Iterator<Item = PathBuf> {
     // The store root itself may be a link; only entries below it must not be.
-    date_dirs(&home.join("sessions"), 4, 1..=9999)
+    date_dirs(source, &home.join("sessions"), 4, 1..=9999)
         .into_iter()
-        .flat_map(|year| date_dirs(&year, 2, 1..=12))
-        .flat_map(|month| date_dirs(&month, 2, 1..=31))
+        .flat_map(|year| date_dirs(source, &year, 2, 1..=12))
+        .flat_map(|month| date_dirs(source, &month, 2, 1..=31))
 }
 
-fn date_dirs(path: &Path, width: usize, range: std::ops::RangeInclusive<u32>) -> Vec<PathBuf> {
-    if !store::entry_metadata(path).is_some_and(|metadata| metadata.is_dir()) {
-        return Vec::new();
-    }
-    let mut dirs: Vec<_> = fs::read_dir(path)
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
+fn date_dirs(
+    source: &Source,
+    path: &Path,
+    width: usize,
+    range: std::ops::RangeInclusive<u32>,
+) -> Vec<PathBuf> {
+    let mut dirs: Vec<_> = source
+        .entries(path)
         .filter(|entry| {
             let name = entry.file_name();
             let Some(name) = name.to_str() else {
@@ -120,7 +123,9 @@ fn date_dirs(path: &Path, width: usize, range: std::ops::RangeInclusive<u32>) ->
             };
             name.len() == width
                 && number(name).is_some_and(|n| range.contains(&n))
-                && store::entry_metadata(&entry.path()).is_some_and(|metadata| metadata.is_dir())
+                && source
+                    .entry(&entry.path())
+                    .is_some_and(|metadata| metadata.is_dir())
         })
         .map(|entry| entry.path())
         .collect();
@@ -128,24 +133,28 @@ fn date_dirs(path: &Path, width: usize, range: std::ops::RangeInclusive<u32>) ->
     dirs
 }
 
-fn files_in_day(path: &Path) -> Option<Vec<PathBuf>> {
-    if !store::entry_metadata(path)?.is_dir() {
-        return None;
-    }
-    let mut files: Vec<_> = fs::read_dir(path)
-        .ok()?
-        .filter_map(Result::ok)
+fn files_in_day(path: &Path, source: &Source) -> Option<Vec<PathBuf>> {
+    let local = Source::default();
+    let mut files: Vec<_> = local
+        .entries(path)
         .filter(|entry| {
             entry
                 .file_name()
                 .to_str()
                 .is_some_and(|name| name.starts_with("rollout-") && name.ends_with(".jsonl"))
-                && store::entry_metadata(&entry.path()).is_some_and(|metadata| metadata.is_file())
+                && local
+                    .entry(&entry.path())
+                    .is_some_and(|metadata| metadata.is_file())
         })
         .map(|entry| entry.path())
         .collect();
     files.sort_unstable_by(|a, b| b.cmp(a));
-    Some(files)
+    if local.failed() {
+        source.fail();
+        None
+    } else {
+        Some(files)
+    }
 }
 
 #[derive(Default)]
@@ -155,9 +164,9 @@ pub struct Names {
 }
 
 impl Names {
-    pub fn refresh(&mut self, home: &Path) -> std::io::Result<()> {
+    pub fn refresh(&mut self, home: &Path, source: &Source) -> std::io::Result<()> {
         let path = home.join("session_index.jsonl");
-        let Some(meta) = store::file_metadata(home, &path) else {
+        let Some(meta) = source.file(home, &path) else {
             *self = Self::default();
             return Ok(());
         };
@@ -427,7 +436,7 @@ mod tests {
 
     fn fixture(id: &str) -> CodexFile {
         let mut rollouts = Rollouts::default();
-        rollouts.discover(&fixture_home());
+        rollouts.discover(&fixture_home(), &Source::default());
         let path = rollouts.find_rollout(id).unwrap();
         let mut file = CodexFile::default();
         for line in fs::read_to_string(path).unwrap().lines() {
@@ -598,7 +607,7 @@ mod tests {
     fn lists_only_the_newest_date_folders_and_finds_old_rollouts() {
         let home = TempHome::new("rollouts");
         let mut fixtures = Rollouts::default();
-        fixtures.discover(&fixture_home());
+        fixtures.discover(&fixture_home(), &Source::default());
         let mut expected = Vec::new();
         for (day, id) in [
             ("2025/12/31", ABORTED),
@@ -619,7 +628,7 @@ mod tests {
         fs::create_dir(&empty).unwrap();
 
         let mut rollouts = Rollouts::default();
-        rollouts.discover(&home.0);
+        rollouts.discover(&home.0, &Source::default());
         assert_eq!(rollouts.recent(0).count(), 0);
         assert_eq!(rollouts.recent(1).count(), 0);
         assert_eq!(
@@ -632,17 +641,17 @@ mod tests {
         let original = fixtures.find_rollout(CHILD).unwrap();
         let new_rollout = empty.join(original.file_name().unwrap());
         fs::copy(original, &new_rollout).unwrap();
-        rollouts.discover(&home.0);
+        rollouts.discover(&home.0, &Source::default());
         assert_eq!(rollouts.find_rollout(CHILD), Some(&new_rollout));
     }
 
     #[test]
     fn takes_the_last_usable_thread_name() {
         let mut names = Names::default();
-        names.refresh(&fixture_home()).unwrap();
+        names.refresh(&fixture_home(), &Source::default()).unwrap();
         assert!(names.entries.contains_key(COMPLETED));
         let address = names.entries[COMPLETED].as_ptr();
-        names.refresh(&fixture_home()).unwrap();
+        names.refresh(&fixture_home(), &Source::default()).unwrap();
         assert_eq!(address, names.entries[COMPLETED].as_ptr());
         let home = TempHome::new("index");
         fs::write(
@@ -655,7 +664,7 @@ mod tests {
                 "invalid row\n",
             ),
         ).unwrap();
-        names.refresh(&home.0).unwrap();
+        names.refresh(&home.0, &Source::default()).unwrap();
         assert_eq!(names.entries.get("test").map(String::as_str), Some("old"));
         assert_eq!(names.entries["other"], "final");
     }

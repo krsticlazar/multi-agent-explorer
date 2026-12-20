@@ -5,11 +5,9 @@ mod theme;
 mod tree;
 
 use std::{
-    fs,
     path::PathBuf,
     sync::mpsc::{self, Receiver, TryRecvError},
-    thread,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use eframe::egui::{self, Align, Button, CentralPanel, Label, Layout, Panel, RichText};
@@ -36,11 +34,19 @@ enum ScanError {
 
 pub use launcher::Launcher;
 
-type Refresh = (Vec<Session>, SystemTime, Option<overview::PlanProgress>);
+type Refresh = scan::Snapshot<overview::PlanProgress>;
+
+fn stale(age: Duration) -> bool {
+    age >= REFRESH * 2
+}
 
 pub struct App {
     root: PathBuf,
     refreshes: Receiver<Option<Refresh>>,
+    _cancel: mpsc::Sender<()>,
+    last_result: Instant,
+    has_complete: bool,
+    partial: Vec<&'static str>,
     sessions: Vec<Session>,
     plan: Option<overview::PlanProgress>,
     last_refresh: Option<SystemTime>,
@@ -52,27 +58,14 @@ pub struct App {
 
 impl App {
     pub fn new(root: PathBuf) -> Self {
-        let (scan_tx, scan_rx) = mpsc::channel();
-        let (refresh_tx, refreshes) = mpsc::channel();
-        scan::run(root.clone(), scan_tx, REFRESH);
-
-        // The scanner publishes only a session list. Check folder readability
-        // alongside each snapshot, outside the UI thread.
-        let scan_root = root.clone();
-        thread::spawn(move || {
-            for sessions in scan_rx {
-                let refresh = fs::read_dir(&scan_root)
-                    .ok()
-                    .map(|_| (sessions, SystemTime::now(), overview::read_plan(&scan_root)));
-                if refresh_tx.send(refresh).is_err() {
-                    break;
-                }
-            }
-        });
-
+        let (refreshes, cancel) = scan::run(root.clone(), REFRESH, overview::read_plan);
         Self {
             root,
             refreshes,
+            _cancel: cancel,
+            last_result: Instant::now(),
+            has_complete: false,
+            partial: Vec::new(),
             sessions: Vec::new(),
             plan: None,
             last_refresh: None,
@@ -126,6 +119,10 @@ impl App {
                 }
                 if self.scan_error.is_some() {
                     ui.label(RichText::new("Refresh error").color(theme::FAILED));
+                } else if stale(self.last_result.elapsed()) {
+                    ui.label(RichText::new("Stale").color(theme::FAILED));
+                } else if !self.partial.is_empty() {
+                    ui.label(RichText::new("Partial").color(theme::FAILED));
                 } else if self.last_refresh.is_some() {
                     ui.label("Live");
                     dot(ui, theme::RUNNING);
@@ -143,6 +140,12 @@ impl App {
             )
             .truncate(),
         );
+        if !self.partial.is_empty() {
+            ui.colored_label(
+                theme::FAILED,
+                format!("Incomplete scan ({})", self.partial.join(", ")),
+            );
+        }
         ui.add_space(f32::from(theme::PANEL));
         ui.horizontal(|ui| {
             self.tabs(ui);
@@ -213,11 +216,17 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         loop {
             match self.refreshes.try_recv() {
-                Ok(Some((sessions, time, plan))) => {
-                    self.filters.invalidate();
-                    self.sessions = sessions;
-                    self.plan = plan;
-                    self.last_refresh = Some(time);
+                Ok(Some(snapshot)) => {
+                    self.partial = snapshot.errors;
+                    // Keep the last complete view during transient read failures.
+                    if self.partial.is_empty() || !self.has_complete {
+                        self.last_result = snapshot.finished;
+                        self.has_complete = self.partial.is_empty();
+                        self.filters.invalidate();
+                        self.sessions = snapshot.sessions;
+                        self.plan = snapshot.plan;
+                        self.last_refresh = Some(snapshot.time);
+                    }
                     self.scan_error = None;
                 }
                 Ok(None) => self.scan_error = Some(ScanError::UnreadableFolder),
@@ -305,4 +314,14 @@ fn status_label(ui: &mut egui::Ui, status: Status) {
         Label::new(RichText::new(status.label()).color(color))
             .wrap_mode(egui::TextWrapMode::Extend),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn overdue_after_two_poll_intervals() {
+        assert!(!stale(REFRESH));
+        assert!(stale(REFRESH * 2));
+    }
 }

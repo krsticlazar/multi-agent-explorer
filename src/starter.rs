@@ -124,6 +124,7 @@ impl TaskEntry {
 
 #[derive(Default)]
 pub struct StarterReader {
+    pub source: crate::scan::Source,
     events: HashMap<String, TaskEvents>,
     reports: HashMap<String, (store::Stamp, Option<TaskState>)>,
 }
@@ -162,16 +163,19 @@ fn report_status(path: &Path) -> std::io::Result<Option<TaskState>> {
 impl StarterReader {
     pub fn read(&mut self, project_root: &Path) -> StarterInfo {
         let runtime = project_root.join(".runtime");
-        if !store::entry_metadata(&runtime).is_some_and(|metadata| metadata.is_dir()) {
+        self.source = Default::default();
+        let source = &self.source;
+        if !source.directory(&runtime) {
             self.events.clear();
             self.reports.clear();
             return StarterInfo::default();
         }
 
         let roles_path = runtime.join("sessions.json");
-        let roles = store::file_metadata(&runtime, &roles_path)
-            .and_then(|_| fs::read(roles_path).ok())
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        let roles = source
+            .file(&runtime, &roles_path)
+            .and_then(|_| source.check(fs::read(roles_path)))
+            .and_then(|bytes| source.check(serde_json::from_slice::<Value>(&bytes)))
             .and_then(|value| value.get("sessions").and_then(Value::as_array).cloned())
             .unwrap_or_default()
             .iter()
@@ -185,23 +189,19 @@ impl StarterReader {
             .collect();
 
         let workers_path = runtime.join("workers.md");
-        let mut workers = store::file_metadata(&runtime, &workers_path)
-            .and_then(|_| fs::read_to_string(workers_path).ok())
+        let mut workers = source
+            .file(&runtime, &workers_path)
+            .and_then(|_| source.check(fs::read_to_string(workers_path)))
             .map(|contents| parse_workers(&contents))
             .unwrap_or_default();
         let tasks_root = runtime.join("tasks");
-        let entries = store::entry_metadata(&tasks_root)
-            .filter(|metadata| metadata.is_dir())
-            .and_then(|_| fs::read_dir(&tasks_root).ok());
         let mut tasks = Vec::new();
         let mut reports = std::mem::take(&mut self.reports);
         let mut previous = std::mem::take(&mut self.events);
-        for entry in entries.into_iter().flatten().flatten() {
+        for entry in source.entries(&tasks_root) {
             let task_dir = entry.path();
             let task_id = entry.file_name().to_string_lossy().into_owned();
-            if !task_id.starts_with("TASK-")
-                || !store::entry_metadata(&task_dir).is_some_and(|metadata| metadata.is_dir())
-            {
+            if !task_id.starts_with("TASK-") || !source.directory(&task_dir) {
                 continue;
             }
             let mut task = workers.remove(&task_id).unwrap_or_else(|| TaskEntry {
@@ -209,23 +209,24 @@ impl StarterReader {
                 ..TaskEntry::default()
             });
             let report_path = task_dir.join("report.md");
-            if let Some(meta) = store::file_metadata(&runtime, &report_path) {
+            if let Some(meta) = source.file(&runtime, &report_path) {
                 let stamp = store::Stamp::new(&meta);
                 let status = reports
                     .remove(&task_id)
                     .filter(|(old, _)| *old == stamp && meta.modified().is_ok())
                     .map(|(_, s)| s)
-                    .or_else(|| report_status(&report_path).ok());
+                    .or_else(|| source.check(report_status(&report_path)));
                 if let Some(status) = status {
                     task.task_state = status;
                     self.reports.insert(task_id.clone(), (stamp, status));
                 }
             }
             let events_path = task_dir.join("events.jsonl");
-            if let Some(metadata) = store::file_metadata(&runtime, &events_path) {
+            if let Some(metadata) = source.file(&runtime, &events_path) {
                 let mut events = previous.remove(&task_id).unwrap_or_default();
                 let prior = events.continuity.stamp;
                 let Ok(replaced) = events.continuity.check(&events_path, &metadata) else {
+                    source.fail();
                     tasks.push(task);
                     continue;
                 };
@@ -240,6 +241,7 @@ impl StarterReader {
                     })
                     .is_err()
                     {
+                        source.fail();
                         // Drop the cursor and retry from the beginning on recovery.
                         tasks.push(task);
                         continue;

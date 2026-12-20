@@ -2,7 +2,7 @@ use crate::{
     codex::string,
     localtime::parse_timestamp,
     model::{ProcState, Provider, Session, Tokens, TurnState},
-    store,
+    scan::Source,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -35,13 +35,14 @@ pub struct LiveRecord {
     pub started_at: Option<SystemTime>,
 }
 
-pub fn read_live(home: &Path) -> Vec<LiveRecord> {
+pub fn read_live(home: &Path, source: &Source) -> Vec<LiveRecord> {
     // The store root itself may be a link; only entries below it must not be.
-    entries(&home.join("sessions"), false)
+    entries(source, &home.join("sessions"), false)
         .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
         .filter_map(|path| {
-            store::file_metadata(home, &path)?;
-            let value: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+            source.file(home, &path)?;
+            let value: Value =
+                source.check(serde_json::from_slice(&source.check(fs::read(path))?))?;
             // Only these allowlisted fields leave the parser.
             Some(LiveRecord {
                 pid: value["pid"].as_u64()?.try_into().ok()?,
@@ -56,40 +57,40 @@ pub fn read_live(home: &Path) -> Vec<LiveRecord> {
         .collect()
 }
 
-pub fn transcript_files(home: &Path) -> Vec<PathBuf> {
+pub fn transcript_files(home: &Path, source: &Source) -> Vec<PathBuf> {
     let mut files = Vec::new();
-    for project in entries(&home.join("projects"), true) {
-        files.extend(entries(&project, false).filter(|path| is_jsonl(path)));
-        for session in entries(&project, true) {
-            files.extend(entries(&session.join("subagents"), false).filter(|path| {
-                is_jsonl(path)
-                    && path
-                        .file_stem()
-                        .and_then(|stem| stem.to_str())
-                        .is_some_and(|stem| stem.starts_with("agent-"))
-            }));
+    for project in entries(source, &home.join("projects"), true) {
+        files.extend(entries(source, &project, false).filter(|path| is_jsonl(path)));
+        for session in entries(source, &project, true) {
+            files.extend(
+                entries(source, &session.join("subagents"), false).filter(|path| {
+                    is_jsonl(path)
+                        && path
+                            .file_stem()
+                            .and_then(|stem| stem.to_str())
+                            .is_some_and(|stem| stem.starts_with("agent-"))
+                }),
+            );
         }
     }
     files
 }
 
-fn entries(dir: &Path, directories: bool) -> impl Iterator<Item = PathBuf> + use<> {
-    store::entry_metadata(dir)
-        .filter(|metadata| metadata.is_dir())
-        .and_then(|_| fs::read_dir(dir).ok())
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-        .filter_map(move |entry| {
-            let path = entry.path();
-            let kind = store::entry_metadata(&path)?.file_type();
-            (if directories {
-                kind.is_dir()
-            } else {
-                kind.is_file()
-            })
-            .then_some(path)
+fn entries<'a>(
+    source: &'a Source,
+    dir: &Path,
+    directories: bool,
+) -> impl Iterator<Item = PathBuf> + use<'a> {
+    source.entries(dir).filter_map(move |entry| {
+        let path = entry.path();
+        let kind = source.entry(&path)?.file_type();
+        (if directories {
+            kind.is_dir()
+        } else {
+            kind.is_file()
         })
+        .then_some(path)
+    })
 }
 
 fn is_jsonl(path: &Path) -> bool {
@@ -359,7 +360,7 @@ mod tests {
     }
 
     fn fixture_file(prefix: &str) -> ClaudeFile {
-        let path = transcript_files(&fixture_home())
+        let path = transcript_files(&fixture_home(), &Source::default())
             .into_iter()
             .find(|path| {
                 path.file_name()
@@ -433,7 +434,7 @@ mod tests {
     fn live_records_exclude_secret_fields() {
         let fixture = fs::read_to_string(fixture_home().join("sessions/1111.json")).unwrap();
         assert!(fixture.contains("SECRET-DO-NOT-SHOW"));
-        let records = read_live(&fixture_home());
+        let records = read_live(&fixture_home(), &Source::default());
         assert_eq!(records.len(), 2);
         assert!(!format!("{records:?}").contains("SECRET-DO-NOT-SHOW"));
     }
