@@ -21,6 +21,8 @@ pub struct Tracking {
 #[derive(Default)]
 pub struct Processes {
     system: Option<System>,
+    #[cfg(test)]
+    synthetic_sampled: bool,
     pub resume_ids: HashSet<String>,
     pids: HashMap<String, u32>,
     pub unreadable_exec_cwd: bool,
@@ -29,6 +31,18 @@ pub struct Processes {
 }
 
 impl Processes {
+    #[cfg(test)]
+    pub(crate) fn synthetic(
+        sampled: bool,
+        interactive_cwds: Vec<(PathBuf, Option<String>)>,
+    ) -> Self {
+        Self {
+            synthetic_sampled: sampled,
+            interactive_cwds,
+            ..Self::default()
+        }
+    }
+
     pub fn refresh(project_root: &Path) -> Self {
         let Ok(mut system) = System::new() else {
             return Self::default();
@@ -109,11 +123,12 @@ impl Processes {
         records: &[&LiveRecord],
         parent_listed: bool,
         transcript_modified: Option<SystemTime>,
+        wall: SystemTime,
     ) -> ProcState {
         // Without a PID record, only a transcript older than a minute and absent
         // from the live registry (including its parent) is evidence of death.
         if records.is_empty() {
-            return if !parent_listed && older_than_one_minute(transcript_modified) {
+            return if !parent_listed && older_than_one_minute(transcript_modified, wall) {
                 ProcState::Dead
             } else {
                 ProcState::Unknown
@@ -138,6 +153,10 @@ impl Processes {
 
     /// True when the process list was read, so a missing process means something.
     pub fn sampled(&self) -> bool {
+        #[cfg(test)]
+        if self.synthetic_sampled {
+            return true;
+        }
         self.system.is_some()
     }
 
@@ -196,9 +215,9 @@ fn claude_start_state(record: &LiveRecord, process_seconds: u64) -> ProcState {
     }
 }
 
-fn older_than_one_minute(modified: Option<SystemTime>) -> bool {
+fn older_than_one_minute(modified: Option<SystemTime>, wall: SystemTime) -> bool {
     modified
-        .and_then(|time| time.elapsed().ok())
+        .and_then(|time| wall.duration_since(time).ok())
         .is_some_and(|age| age > Duration::from_secs(60))
 }
 
@@ -429,13 +448,22 @@ mod tests {
         let processes = Processes::default();
         let now = SystemTime::now();
         let old = Some(now - Duration::from_secs(61));
-        assert_eq!(processes.claude_state(&[], false, old), ProcState::Dead);
-        assert_eq!(processes.claude_state(&[], true, old), ProcState::Unknown);
         assert_eq!(
-            processes.claude_state(&[], false, Some(now)),
+            processes.claude_state(&[], false, old, now),
+            ProcState::Dead
+        );
+        assert_eq!(
+            processes.claude_state(&[], true, old, now),
             ProcState::Unknown
         );
-        assert_eq!(processes.claude_state(&[], false, None), ProcState::Unknown);
+        assert_eq!(
+            processes.claude_state(&[], false, Some(now), now),
+            ProcState::Unknown
+        );
+        assert_eq!(
+            processes.claude_state(&[], false, None, now),
+            ProcState::Unknown
+        );
     }
 
     #[test]

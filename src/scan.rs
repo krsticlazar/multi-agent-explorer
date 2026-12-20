@@ -188,10 +188,29 @@ pub struct Scanner {
     claude_read: Source,
     codex_read: Source,
     errors: Vec<&'static str>,
+    #[cfg(test)]
+    test_inputs: Option<TestInputs>,
+}
+
+#[cfg(test)]
+struct TestInputs {
+    monotonic: Instant,
+    wall: SystemTime,
+    roots: HashSet<PathBuf>,
+    sampled: bool,
+    cwds: Vec<(PathBuf, Option<String>)>,
 }
 
 impl Scanner {
     pub fn new(project_root: impl AsRef<Path>) -> Self {
+        Self::with_homes(project_root, claude::claude_home(), codex::codex_home())
+    }
+
+    fn with_homes(
+        project_root: impl AsRef<Path>,
+        claude_home: Option<PathBuf>,
+        codex_home: Option<PathBuf>,
+    ) -> Self {
         let project_root = project_root.as_ref();
         Self {
             project_root: std::path::absolute(project_root)
@@ -199,8 +218,8 @@ impl Scanner {
             roots: HashSet::new(),
             worktrees_checked: None,
             discovered: None,
-            claude_home: claude::claude_home(),
-            codex_home: codex::codex_home(),
+            claude_home,
+            codex_home,
             history_cursor: None,
             rollouts: codex::Rollouts::default(),
             files: HashMap::new(),
@@ -210,23 +229,58 @@ impl Scanner {
             claude_read: Source::default(),
             codex_read: Source::default(),
             errors: Vec::new(),
+            #[cfg(test)]
+            test_inputs: None,
         }
     }
 
+    fn wall_now(&self) -> SystemTime {
+        #[cfg(test)]
+        if let Some(inputs) = &self.test_inputs {
+            return inputs.wall;
+        }
+        SystemTime::now()
+    }
+
+    fn monotonic_now(&self) -> Instant {
+        #[cfg(test)]
+        if let Some(inputs) = &self.test_inputs {
+            return inputs.monotonic;
+        }
+        Instant::now()
+    }
+
+    fn refresh_roots(&self) -> HashSet<PathBuf> {
+        #[cfg(test)]
+        if let Some(inputs) = &self.test_inputs {
+            return inputs.roots.clone();
+        }
+        worktree_roots(&self.project_root)
+    }
+
+    fn refresh_processes(&self) -> Processes {
+        #[cfg(test)]
+        if let Some(inputs) = &self.test_inputs {
+            return Processes::synthetic(inputs.sampled, inputs.cwds.clone());
+        }
+        Processes::refresh(&self.project_root)
+    }
+
     pub fn tick(&mut self) -> Vec<Session> {
-        let now = Instant::now();
+        let now = self.monotonic_now();
         if self
             .worktrees_checked
             .is_none_or(|time| now - time >= Duration::from_secs(60))
         {
-            self.roots = worktree_roots(&self.project_root);
+            self.roots = self.refresh_roots();
             self.worktrees_checked = Some(now);
         }
-        let processes = Processes::refresh(&self.project_root);
+        let processes = self.refresh_processes();
         self.snapshot(&processes, now)
     }
 
     fn snapshot(&mut self, processes: &Processes, now: Instant) -> Vec<Session> {
+        let wall = self.wall_now();
         self.errors.clear();
         self.claude_read = Source::default();
         self.codex_read = Source::default();
@@ -276,7 +330,7 @@ impl Scanner {
                     let records = live.get(id.as_str()).map(Vec::as_slice).unwrap_or_default();
                     if session.parent_id.is_none() || !records.is_empty() {
                         session.proc_state =
-                            processes.claude_state(records, parent_listed, tail.modified);
+                            processes.claude_state(records, parent_listed, tail.modified, wall);
                     }
                     if tail.first_cwd.is_none() {
                         pending.push(session);
@@ -322,7 +376,7 @@ impl Scanner {
                 start: record.started_at,
                 last_activity: None,
                 tokens: Default::default(),
-                proc_state: processes.claude_state(&records, false, None),
+                proc_state: processes.claude_state(&records, false, None, wall),
                 turn_state: TurnState::Unknown,
                 task_state: None,
             });
@@ -371,7 +425,7 @@ impl Scanner {
             &self.names.entries,
         );
         inherit_parent_process_state(&mut codex);
-        expire_silent(&mut codex, processes.sampled());
+        expire_silent(&mut codex, processes.sampled(), wall);
 
         for (name, source) in [
             ("Claude", &self.claude_read),
@@ -435,6 +489,7 @@ impl Scanner {
         // Check all historical mtimes on cold start, then rotate through
         // older files in bounded batches. Keep known in-scope tails warm.
         let mut count = 0;
+        let wall = self.wall_now();
         let cursor = self.history_cursor;
         let older = self
             .rollouts
@@ -458,7 +513,8 @@ impl Scanner {
                 let active = read.file(home, path).is_some_and(|meta| {
                     retained
                         || read.check(meta.modified()).is_some_and(|t| {
-                            t.elapsed().unwrap_or_default() < Duration::from_secs(14 * 86400)
+                            wall.duration_since(t).unwrap_or_default()
+                                < Duration::from_secs(14 * 86400)
                         })
                 });
                 if read.failed() {
@@ -653,7 +709,7 @@ fn match_terminals(
 }
 
 /// With a good process snapshot, a Codex thread nothing claims and silent for an hour has ended.
-fn expire_silent(sessions: &mut HashMap<String, Session>, sampled: bool) {
+fn expire_silent(sessions: &mut HashMap<String, Session>, sampled: bool, wall: SystemTime) {
     if !sampled {
         return;
     }
@@ -661,7 +717,7 @@ fn expire_silent(sessions: &mut HashMap<String, Session>, sampled: bool) {
         if session.proc_state == ProcState::Unknown
             && session
                 .last_activity
-                .and_then(|time| time.elapsed().ok())
+                .and_then(|time| wall.duration_since(time).ok())
                 .is_some_and(|age| age > SILENT_CODEX)
         {
             session.proc_state = ProcState::Dead;
@@ -747,6 +803,107 @@ mod tests {
 
     fn fixture_roots() -> HashSet<PathBuf> {
         HashSet::from([PathBuf::from(r"C:\proj\demo")])
+    }
+
+    #[test]
+    fn tick_reconciles_terminal_status_across_refresh_and_restart() {
+        use crate::{model::Status, status::display_status};
+        use serde_json::json;
+
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let home = std::env::temp_dir().join(format!("max-tick-{}-{nonce}", std::process::id()));
+        fs::create_dir(&home).unwrap();
+        let project = home.join("project");
+        let worktree = home.join("worktree");
+        let claude = home.join("claude");
+        let codex = home.join("codex");
+        let day = codex.join("sessions/2026/01/01");
+        for path in [&project, &worktree, &claude, &day] {
+            fs::create_dir_all(path).unwrap();
+        }
+        let write = |id: &str, cwd: &Path, timestamp: &str| {
+            let meta = json!({"timestamp": timestamp, "type": "session_meta",
+                "payload": {"id": id, "cwd": cwd, "source": "cli"}});
+            let done = json!({"timestamp": timestamp, "type": "event_msg",
+                "payload": {"type": "task_complete"}});
+            fs::write(
+                day.join(format!("rollout-2026-01-01T00-00-00-{id}.jsonl")),
+                format!("{meta}\n{done}\n"),
+            )
+            .unwrap();
+        };
+        write("old", &worktree, "2026-01-01T00:00:00Z");
+        write("boundary", &worktree, "2026-01-01T00:01:00Z");
+        write("new", &worktree, "2026-01-01T00:50:00Z");
+        write("outside", &home, "2026-01-01T00:50:00Z");
+        let wall = crate::localtime::parse_timestamp("2026-01-01T01:01:00Z").unwrap();
+        let monotonic = Instant::now();
+        let scanner = || {
+            let mut scanner =
+                Scanner::with_homes(&project, Some(claude.clone()), Some(codex.clone()));
+            scanner.test_inputs = Some(TestInputs {
+                monotonic,
+                wall,
+                roots: HashSet::from([project.clone(), worktree.clone()]),
+                sampled: true,
+                cwds: vec![(worktree.clone(), None)],
+            });
+            scanner
+        };
+        let check = |rows: &[Session], expected: &[(&str, ProcState, Status)]| {
+            assert_eq!(rows.len(), expected.len());
+            for (id, process, status) in expected {
+                let row = rows.iter().find(|row| row.id == *id).unwrap();
+                assert_eq!(row.proc_state, *process, "{id}");
+                assert_eq!(display_status(row), *status, "{id}");
+            }
+        };
+        let initial = [
+            ("old", ProcState::Dead, Status::Completed),
+            ("boundary", ProcState::Unknown, Status::Unknown),
+            ("new", ProcState::Alive, Status::Idle),
+        ];
+        let mut running = scanner();
+        check(&running.tick(), &initial);
+        assert!(running.errors.is_empty());
+        let mut restarted = scanner();
+        check(&restarted.tick(), &initial);
+
+        write("discovered", &project, "2026-01-01T00:55:00Z");
+        let input = running.test_inputs.as_mut().unwrap();
+        input.monotonic += Duration::from_secs(9);
+        check(&running.tick(), &initial);
+        let input = running.test_inputs.as_mut().unwrap();
+        input.monotonic += Duration::from_secs(1);
+        input.wall += Duration::from_secs(1);
+        check(
+            &running.tick(),
+            &[
+                ("old", ProcState::Dead, Status::Completed),
+                ("boundary", ProcState::Dead, Status::Completed),
+                ("new", ProcState::Alive, Status::Idle),
+                ("discovered", ProcState::Unknown, Status::Unknown),
+            ],
+        );
+        let input = restarted.test_inputs.as_mut().unwrap();
+        input.monotonic += Duration::from_secs(60);
+        input.wall += Duration::from_secs(60);
+        input.sampled = false;
+        input.cwds.clear();
+        check(
+            &restarted.tick(),
+            &[
+                ("old", ProcState::Unknown, Status::Unknown),
+                ("boundary", ProcState::Unknown, Status::Unknown),
+                ("new", ProcState::Unknown, Status::Unknown),
+                ("discovered", ProcState::Unknown, Status::Unknown),
+            ],
+        );
+        assert!(restarted.errors.contains(&"Processes"));
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
@@ -934,9 +1091,9 @@ mod tests {
         assert_eq!(state(&rows, "TASK-042"), ProcState::Unknown);
         assert_eq!(state(&rows, "tie"), ProcState::Unknown);
 
-        expire_silent(&mut rows, false);
+        expire_silent(&mut rows, false, now);
         assert_eq!(state(&rows, "old"), ProcState::Unknown);
-        expire_silent(&mut rows, true);
+        expire_silent(&mut rows, true, now);
         assert_eq!(state(&rows, "old"), ProcState::Dead);
         assert_eq!(state(&rows, "tie"), ProcState::Unknown);
         assert_eq!(state(&rows, "new"), ProcState::Alive);
