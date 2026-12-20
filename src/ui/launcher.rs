@@ -505,6 +505,64 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_workspace_edits_preserve_all_changes() {
+        let root = env::temp_dir().join(format!(
+            "max-concurrent-list-{}-{}",
+            std::process::id(),
+            std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        let dir = root.join("config");
+        let path = dir.join("workspaces.txt");
+        let kept = root.join("kept");
+        let removed: Vec<_> = (0..8).map(|i| root.join(format!("remove-{i}"))).collect();
+        let added: Vec<_> = (0..16).map(|i| root.join(format!("add-{i}"))).collect();
+        save(&path, &[], &kept, true).unwrap();
+        for folder in &removed {
+            save(&path, &[], folder, true).unwrap();
+        }
+
+        let barrier = std::sync::Barrier::new(removed.len() + added.len());
+        let results = std::thread::scope(|scope| {
+            let workers: Vec<_> = removed
+                .iter()
+                .map(|folder| (folder, false))
+                .chain(added.iter().map(|folder| (folder, true)))
+                .map(|(folder, add)| {
+                    let path = &path;
+                    let barrier = &barrier;
+                    scope.spawn(move || {
+                        barrier.wait();
+                        save(path, &[], folder, add)
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .map(|worker| worker.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        let content = fs::read_to_string(&path).unwrap();
+        let mut actual: Vec<_> = content.lines().map(PathBuf::from).collect();
+        actual.sort();
+        let mut expected = added;
+        expected.push(kept);
+        expected.sort();
+        let mut files: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        files.sort();
+        fs::remove_dir_all(root).unwrap();
+
+        for result in results {
+            result.unwrap();
+        }
+        assert_eq!(actual, expected);
+        assert_eq!(files, ["workspaces.lock", "workspaces.txt"]);
+    }
+
+    #[test]
     fn workspace_list_round_trips_and_drops_blanks_and_duplicates() {
         let list = parse("C:\\a\n\n  C:\\b  \nC:\\a\n");
         assert_eq!(list, [PathBuf::from("C:\\a"), PathBuf::from("C:\\b")]);
