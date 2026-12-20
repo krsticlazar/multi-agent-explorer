@@ -243,7 +243,7 @@ fn agent_process(name: &OsStr) -> bool {
     })
 }
 
-fn thread_id(arg: &str) -> bool {
+pub fn thread_id(arg: &str) -> bool {
     arg.len() == 36
         && arg.bytes().enumerate().all(|(index, byte)| match index {
             8 | 13 | 18 | 23 => byte == b'-',

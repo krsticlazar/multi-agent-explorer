@@ -58,6 +58,7 @@ pub enum TaskState {
 pub struct Session {
     pub provider: Provider,
     /// For a Claude subagent, this is its `agentId`.
+    /// Empty for a pending starter task.
     pub id: String,
     pub name: Option<String>,
     pub role: Option<String>,
@@ -74,6 +75,18 @@ pub struct Session {
     pub proc_state: ProcState,
     pub turn_state: TurnState,
     pub task_state: Option<TaskState>,
+}
+
+impl Session {
+    pub fn provider_id(&self) -> Option<&str> {
+        (!self.id.trim().is_empty()).then_some(&self.id)
+    }
+
+    pub fn row_key(&self) -> &str {
+        self.provider_id()
+            .or(self.task_id.as_deref())
+            .unwrap_or_default()
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

@@ -64,7 +64,8 @@ impl EventAccumulator {
         match event {
             "thread.started" => {
                 if self.thread_id.is_none() {
-                    self.thread_id = string(&value["thread_id"]);
+                    self.thread_id =
+                        string(&value["thread_id"]).filter(|id| crate::proc::thread_id(id));
                 }
             }
             "turn.started" => {
@@ -102,10 +103,7 @@ impl TaskEntry {
     pub fn session(&self) -> Session {
         Session {
             provider: Provider::Codex,
-            id: self
-                .thread_id
-                .clone()
-                .unwrap_or_else(|| self.task_id.clone()),
+            id: self.thread_id.clone().unwrap_or_default(),
             name: None,
             role: nonempty(&self.area),
             model: nonempty(&self.model),
@@ -263,6 +261,7 @@ impl StarterReader {
             }
             tasks.push(task);
         }
+        tasks.extend(workers.into_values());
         tasks.sort_unstable_by(|a, b| a.task_id.cmp(&b.task_id));
         StarterInfo { roles, tasks }
     }
@@ -299,7 +298,7 @@ fn parse_workers(contents: &str) -> HashMap<String, TaskEntry> {
                 model: model.to_owned(),
                 effort: effort.to_owned(),
                 workdir: workdir.to_owned(),
-                thread_id: nonempty(thread).filter(|id| !id.eq_ignore_ascii_case("pending")),
+                thread_id: nonempty(thread).filter(|id| crate::proc::thread_id(id)),
                 ..TaskEntry::default()
             },
         );

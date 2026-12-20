@@ -278,7 +278,7 @@ impl Scanner {
         for session in codex.values_mut() {
             session.proc_state = processes.codex_state(
                 &mut self.tracking,
-                &session.id,
+                session.row_key(),
                 session.task_id.as_deref(),
                 session.last_activity,
             );
@@ -294,7 +294,9 @@ impl Scanner {
         expire_silent(&mut codex, processes.sampled());
 
         let mut sessions: Vec<_> = claude.into_values().chain(codex.into_values()).collect();
-        sessions.sort_unstable_by(|a, b| (a.provider as u8, &a.id).cmp(&(b.provider as u8, &b.id)));
+        sessions.sort_unstable_by(|a, b| {
+            (a.provider as u8, a.row_key()).cmp(&(b.provider as u8, b.row_key()))
+        });
         sessions
     }
 
@@ -394,7 +396,7 @@ fn merge_task<'a>(
     attempt: Option<&codex::Attempt>,
 ) -> &'a mut Session {
     let fallback = task.session();
-    let session = match sessions.entry(fallback.id.clone()) {
+    let session = match sessions.entry(fallback.row_key().to_owned()) {
         std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
         std::collections::hash_map::Entry::Vacant(entry) => return entry.insert(fallback),
     };
@@ -674,12 +676,20 @@ mod tests {
             );
         }
         let cli = HashSet::from(["old".into(), "new".into(), "tie".into(), "tie2".into()]);
+        let pending = TaskEntry {
+            task_id: "TASK-042".into(),
+            workdir: "a".into(),
+            ..Default::default()
+        }
+        .session();
+        rows.insert(pending.row_key().to_owned(), pending);
         let dirs = [PathBuf::from("a"), PathBuf::from("b"), PathBuf::from("c")];
         match_terminals(&mut rows, &cli, &dirs);
         let state = |rows: &HashMap<String, Session>, id: &str| rows[id].proc_state;
         assert_eq!(state(&rows, "new"), ProcState::Alive);
         assert_eq!(state(&rows, "old"), ProcState::Unknown);
         assert_eq!(state(&rows, "desktop"), ProcState::Unknown);
+        assert_eq!(state(&rows, "TASK-042"), ProcState::Unknown);
         assert_eq!(state(&rows, "tie"), ProcState::Unknown);
 
         expire_silent(&mut rows, false);
@@ -765,6 +775,34 @@ mod tests {
         let offset = tail.offset;
         assert!(tail.update(&home, &path, &roots).is_none());
         assert_eq!(tail.offset, offset);
+    }
+
+    #[test]
+    fn pending_worker_becomes_one_thread() {
+        let root = std::env::temp_dir().join(format!("max-pending-{}", std::process::id()));
+        let runtime = root.join(".runtime");
+        fs::create_dir_all(&runtime).unwrap();
+        fs::write(
+            runtime.join("workers.md"),
+            "| TASK-042 | Build | thread: pending | demo |\n",
+        )
+        .unwrap();
+        let mut scanner = Scanner::new(&root);
+        scanner.claude_home = None;
+        scanner.codex_home = None;
+        let now = Instant::now();
+        let before = scanner.snapshot(&Processes::default(), now);
+        let dir = runtime.join("tasks/TASK-042");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("events.jsonl"),"{\"type\":\"thread.started\",\"thread_id\":\"12345678-1234-4234-8234-123456789012\"}\n").unwrap();
+        let after = scanner.snapshot(&Processes::default(), now + Duration::from_secs(5));
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(before.len(), 1);
+        assert_eq!(before[0].task_id.as_deref(), Some("TASK-042"));
+        assert!(before[0].id.is_empty());
+        assert_eq!(after.len(), 1);
+        assert_eq!(before[0].task_id, after[0].task_id);
+        assert_eq!(after[0].id, "12345678-1234-4234-8234-123456789012");
     }
 
     #[test]

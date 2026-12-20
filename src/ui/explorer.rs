@@ -206,7 +206,7 @@ pub(super) fn session_list(
                     session.last_activity.and_then(localtime::utc_offset),
                     is_selected(selected.as_ref(), session),
                 ) {
-                    *selected = Some((session.provider, session.id.clone()));
+                    *selected = Some((session.provider, session.row_key().to_owned()));
                 }
             }
         },
@@ -247,7 +247,7 @@ fn session_row(
     selected: bool,
 ) -> bool {
     let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), 48.0));
-    let id = ui.make_persistent_id((provider_name(session.provider), &session.id));
+    let id = ui.make_persistent_id((provider_name(session.provider), session.row_key()));
     let response = ui.interact(rect, id, egui::Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, name)
@@ -346,7 +346,7 @@ pub(super) fn session_details(
         .id_salt((
             "details_scroll",
             provider_name(session.provider),
-            &session.id,
+            session.row_key(),
         ))
         .auto_shrink([false, false])
         .show(ui, |ui| show_details(ui, session));
@@ -354,7 +354,7 @@ pub(super) fn session_details(
 
 fn show_details(ui: &mut egui::Ui, session: &Session) {
     let provider = provider_name(session.provider);
-    let id = present(Some(&session.id));
+    let id = session.provider_id();
     for (label, value) in [
         ("Session name", session.name.as_deref()),
         ("Role", session.role.as_deref()),
@@ -518,7 +518,10 @@ pub(super) fn provider_name(provider: Provider) -> &'static str {
 }
 
 fn is_selected(selected: Option<&Selection>, session: &Session) -> bool {
-    selected.is_some_and(|(provider, id)| *provider == session.provider && *id == session.id)
+    selected.is_some_and(|(provider, id)| {
+        *provider == session.provider
+            && (session.provider_id() == Some(id.as_str()) || session.task_id.as_ref() == Some(id))
+    })
 }
 
 fn present(value: Option<&str>) -> Option<&str> {
@@ -542,6 +545,9 @@ fn display_name(session: &Session) -> Cow<'_, str> {
             return format!("{task} {role}").into();
         }
         return role.into();
+    }
+    if session.provider_id().is_none() {
+        return session.row_key().into();
     }
     let end = session
         .id
@@ -625,6 +631,23 @@ mod tests {
             turn_state: Default::default(),
             task_state: None,
         }
+    }
+
+    #[test]
+    fn selected_pending_task_acquires_its_provider_actions() {
+        let mut worker = crate::starter::TaskEntry {
+            task_id: "TASK-042".into(),
+            ..Default::default()
+        };
+        let pending = worker.session();
+        let selected = (pending.provider, pending.row_key().to_owned());
+        assert_eq!(display_name(&pending), "TASK-042");
+        assert_eq!(pending.provider_id(), None);
+        let id = "12345678-1234-4234-8234-123456789012";
+        worker.thread_id = Some(id.into());
+        let session = worker.session();
+        assert!(is_selected(Some(&selected), &session));
+        assert_eq!(session.provider_id(), Some(id));
     }
 
     #[test]
