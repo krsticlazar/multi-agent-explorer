@@ -2,6 +2,8 @@
 
 MAX is a small read-only desktop app that shows which Claude Code and Codex agents work in a project folder, how they relate, and what state they are in. It is one portable executable with nothing to install.
 
+MAX is not an AI harness and uses no tokens. It does not run or talk to any model. It sits between you and your agents and lets you watch a multi-session workflow in one place.
+
 ![MAX Sessions tab with a session selected](docs/screenshot.png)
 
 ## Download
