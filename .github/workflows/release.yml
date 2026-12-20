@@ -23,7 +23,7 @@ jobs:
             target: aarch64-apple-darwin
             platform: macos-aarch64
             extension: ''
-          - os: macos-latest
+          - os: macos-26-intel
             target: x86_64-apple-darwin
             platform: macos-x86_64
             extension: ''
@@ -40,7 +40,6 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install --yes libdbus-1-dev libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
       - run: cargo test --locked --target ${{ matrix.target }}
-        if: matrix.target != 'x86_64-apple-darwin' # cross-built on an arm64 runner
       - run: cargo build --release --locked --target ${{ matrix.target }}
       - name: Package binary and checksum
         shell: bash
@@ -52,10 +51,12 @@ jobs:
         run: |
           version="${VERSION#v}"
           filename="max-${version}-${PLATFORM}${EXTENSION}"
-          cp "target/${TARGET}/release/max${EXTENSION}" "$filename"
           if [ "$RUNNER_OS" = "Windows" ]; then
+            cp "target/${TARGET}/release/max.exe" "$filename"
             sha256sum "$filename" | awk '{print $1 "  " $2}' > "$filename.sha256"
           else
+            filename="$filename.tar.gz"
+            tar -czf "$filename" -C "target/${TARGET}/release" max
             shasum -a 256 "$filename" | awk '{print $1 "  " $2}' > "$filename.sha256"
           fi
       - uses: actions/upload-artifact@v4

@@ -16,6 +16,8 @@ jobs:
           - os: windows-latest
           - os: ubuntu-22.04
             linux-deps: true
+          - os: macos-latest
+          - os: macos-26-intel
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

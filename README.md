@@ -1,6 +1,6 @@
 # MAX (Multi-Agent Explorer)
 
-MAX is a small read-only desktop app that shows which Claude Code and Codex agents work in a project folder, how they relate, and what state they are in. It is one portable executable with nothing to install.
+MAX is a small read-only desktop app that shows which Claude Code and Codex agents work in a project folder, how they relate, and what state they are in. It runs as a single executable.
 
 MAX is not an AI harness and uses no tokens. It does not run or talk to any model. It sits between you and your agents and lets you watch a multi-session workflow in one place.
 
@@ -8,7 +8,9 @@ MAX is not an AI harness and uses no tokens. It does not run or talk to any mode
 
 ## Download
 
-Download the binary for your operating system from [GitHub Releases](https://github.com/krsticlazar/multi-agent-explorer/releases). On Windows, if SmartScreen appears, select **More info > Run anyway**. On macOS, right-click the app and choose **Open**. On Linux, make the downloaded binary executable with `chmod +x`.
+[Release v0.1.1](https://github.com/krsticlazar/multi-agent-explorer/releases/tag/v0.1.1) provides **Windows x86-64 only**. Download `max-0.1.1-windows-x86_64.exe` and `SHA256SUMS.txt`. Compare the PowerShell output of `Get-FileHash .\max-0.1.1-windows-x86_64.exe` with the corresponding SHA-256 value before opening the executable.
+
+Linux and macOS builds remain unverified. For future releases that include Unix archives, download `max-<version>-<platform>.tar.gz` and its `.sha256` file. The platform names are `linux-x86_64`, `macos-aarch64` and `macos-x86_64`. Run `shasum -a 256 -c <archive>.sha256` from the download directory, then extract with `tar -xzf <archive>` in an empty directory and run `./max`.
 
 ## Run
 
@@ -46,7 +48,13 @@ MAX reads Claude data from `~/.claude`, Codex data from `~/.codex`, and starter 
 
 ## Build from source
 
-Install Rust, then run:
+Install stable Rust. Linux needs a graphical session with OpenGL and a working XDG Desktop Portal file chooser (or Zenity). On Ubuntu, install the development packages used in CI before building.
+
+```sh
+sudo apt-get install libdbus-1-dev libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+```
+
+Build from the repository root.
 
 ```sh
 cargo build --release
