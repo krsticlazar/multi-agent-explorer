@@ -165,6 +165,8 @@ Open
 - Verify multi-window saves under contention, native scrolling and the folder picker. Run Linux and macOS tests and launch checks when Actions is available again. Both v0.1.0 and v0.1.1 shipped for Windows only on 2026-12-16. The v0.1.1 release added the executable and window icons and an OpenGL startup error dialog.
 
 ## Decisions
+- 2026-12-20: New agent workflow. Codex `gpt-6.3-astra` (high) orchestrates only: it confirms each problem, writes a short brief (files, failing test, direction) and delegates implementation to native `gpt-6.2-sol` (medium) coworkers. Astra reviews the diff, runs checks plus a real-data `--dump` comparison against main, then commits and pushes. Reviews default to Sol medium; Astra high only for risky status or persistence logic. Astra does not write production code itself. Reason: the audit run had Astra write everything and delegate only reviews, which cost most of the Codex quota.
+- 2026-12-20: Linux and macOS testing is postponed; Windows is the only verified platform.
 - 2026-12-15: Workspace launcher shipped early at owner request: the app opens on the workspace list, File menu (Open folder, Open recent, Close workspace, Exit), list kept in the OS config dir as workspaces.txt.
 - 2026-12-15: Owner GUI check passed except the 5 s clock jumps (low priority). Billing, Linux and macOS checks are postponed.
 - 2026-12-15: Coworkers are now Claude Opus 5.5 (medium) subagents. They may commit each small piece themselves (owner identity, no AI trailers); the lead reviews and pushes. OWNER-TODO.md was deleted; audit-report.md and audit_tut.txt stay local (git-excluded).
