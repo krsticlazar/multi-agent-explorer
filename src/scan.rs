@@ -14,6 +14,8 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+const SILENT_CODEX: Duration = Duration::from_secs(3600);
+
 enum Transcript {
     Claude(ClaudeFile),
     Codex(CodexFile),
@@ -272,6 +274,7 @@ impl Scanner {
         }
         match_terminals(&mut codex, &cli, &processes.interactive_cwds);
         inherit_parent_process_state(&mut codex);
+        expire_silent(&mut codex, processes.sampled());
 
         let mut sessions: Vec<_> = claude.into_values().chain(codex.into_values()).collect();
         sessions.sort_unstable_by(|a, b| (a.provider as u8, &a.id).cmp(&(b.provider as u8, &b.id)));
@@ -401,18 +404,50 @@ fn match_terminals(
     cli: &HashSet<String>,
     cwds: &[PathBuf],
 ) {
+    // A terminal shows no thread id, so N terminals in one folder claim its N newest CLI threads.
+    let mut terminals: HashMap<&Path, usize> = HashMap::new();
     for dir in cwds {
+        *terminals.entry(dir.as_path()).or_default() += 1;
+    }
+    for (dir, open) in terminals {
         let Some(path) = dir.to_str() else { continue };
-        let mut candidates = sessions.values_mut().filter(|s| {
-            cli.contains(&s.id)
-                && s.parent_id.is_none()
-                && s.proc_state == ProcState::Unknown
-                && s.cwd
-                    .as_deref()
-                    .is_some_and(|cwd| path_within(cwd, dir) && path_within(path, Path::new(cwd)))
-        });
-        if let (Some(only), None) = (candidates.next(), candidates.next()) {
-            only.proc_state = ProcState::Alive;
+        let mut candidates: Vec<_> = sessions
+            .values_mut()
+            .filter(|s| {
+                cli.contains(&s.id)
+                    && s.parent_id.is_none()
+                    && s.proc_state == ProcState::Unknown
+                    && s.cwd.as_deref().is_some_and(|cwd| {
+                        path_within(cwd, dir) && path_within(path, Path::new(cwd))
+                    })
+            })
+            .collect();
+        candidates.sort_unstable_by_key(|s| std::cmp::Reverse(s.last_activity));
+        // A tie at the cut means the terminal could be either thread.
+        if candidates.len() > open
+            && candidates[open - 1].last_activity == candidates[open].last_activity
+        {
+            continue;
+        }
+        for session in candidates.into_iter().take(open) {
+            session.proc_state = ProcState::Alive;
+        }
+    }
+}
+
+/// With a good process snapshot, a Codex thread nothing claims and silent for an hour has ended.
+fn expire_silent(sessions: &mut HashMap<String, Session>, sampled: bool) {
+    if !sampled {
+        return;
+    }
+    for session in sessions.values_mut() {
+        if session.proc_state == ProcState::Unknown
+            && session
+                .last_activity
+                .and_then(|time| time.elapsed().ok())
+                .is_some_and(|age| age > SILENT_CODEX)
+        {
+            session.proc_state = ProcState::Dead;
         }
     }
 }
@@ -547,26 +582,41 @@ mod tests {
     }
 
     #[test]
-    fn terminals_need_a_unique_local_cli() {
+    fn terminals_claim_the_newest_local_cli_threads() {
+        let now = SystemTime::now();
         let mut rows = HashMap::new();
-        for (id, cwd) in [("desktop", "b"), ("first", "a"), ("second", "a")] {
+        for (id, cwd, age) in [
+            ("desktop", "b", 0),
+            ("old", "a", 7200),
+            ("new", "a", 60),
+            ("tie", "c", 5),
+            ("tie2", "c", 5),
+        ] {
             rows.insert(
                 id.to_string(),
                 Session {
                     id: id.into(),
                     cwd: Some(cwd.into()),
+                    last_activity: Some(now - Duration::from_secs(age)),
                     ..TaskEntry::default().session()
                 },
             );
         }
-        let cli = HashSet::from(["first".into(), "second".into()]);
-        let dirs = [PathBuf::from("a"), PathBuf::from("b")];
+        let cli = HashSet::from(["old".into(), "new".into(), "tie".into(), "tie2".into()]);
+        let dirs = [PathBuf::from("a"), PathBuf::from("b"), PathBuf::from("c")];
         match_terminals(&mut rows, &cli, &dirs);
-        assert!(rows.values().all(|s| s.proc_state == ProcState::Unknown));
-        rows.get_mut("first").unwrap().proc_state = ProcState::Alive;
-        match_terminals(&mut rows, &cli, &dirs);
-        assert_eq!(rows["second"].proc_state, ProcState::Alive);
-        assert_eq!(rows["desktop"].proc_state, ProcState::Unknown);
+        let state = |rows: &HashMap<String, Session>, id: &str| rows[id].proc_state;
+        assert_eq!(state(&rows, "new"), ProcState::Alive);
+        assert_eq!(state(&rows, "old"), ProcState::Unknown);
+        assert_eq!(state(&rows, "desktop"), ProcState::Unknown);
+        assert_eq!(state(&rows, "tie"), ProcState::Unknown);
+
+        expire_silent(&mut rows, false);
+        assert_eq!(state(&rows, "old"), ProcState::Unknown);
+        expire_silent(&mut rows, true);
+        assert_eq!(state(&rows, "old"), ProcState::Dead);
+        assert_eq!(state(&rows, "tie"), ProcState::Unknown);
+        assert_eq!(state(&rows, "new"), ProcState::Alive);
     }
 
     #[test]

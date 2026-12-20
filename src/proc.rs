@@ -133,6 +133,11 @@ impl Processes {
         state
     }
 
+    /// True when the process list was read, so a missing process means something.
+    pub fn sampled(&self) -> bool {
+        self.system.is_some()
+    }
+
     pub fn codex_state(
         &self,
         tracking: &mut Tracking,
