@@ -8,6 +8,9 @@ eframe = { version = "0.38", default-features = false, features = ["glow", "defa
 serde_json = "1.0"
 sysinfo = "0.40"
 rfd = "0.18"
+# Self-update verification: SHA256SUMS.txt hashes and its minisign (Ed25519) signature.
+sha2 = "0.11"
+minisign-verify = "0.3"
 
 [build-dependencies]
 winresource = "0.1.34"
@@ -17,6 +20,10 @@ eframe = { version = "0.38", default-features = false, features = ["glow", "defa
 
 [target.'cfg(windows)'.dependencies]
 window-vibrancy = "0.8"
+# Self-update: blocking HTTPS over SChannel (OS trust store, no bundled crypto); Win32 for the
+# update lock and closing this exe's other windows. windows-sys 0.61 is already in the tree.
+ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 lto = true

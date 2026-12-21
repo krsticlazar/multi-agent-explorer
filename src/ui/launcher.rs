@@ -26,7 +26,14 @@ pub struct Launcher {
 }
 
 impl Launcher {
-    pub fn new(ctx: &egui::Context, folder: Option<PathBuf>, glass: bool) -> Self {
+    /// `check_updates` starts the one startup update check (off right after a self-update restart).
+    pub fn new(
+        ctx: &egui::Context,
+        folder: Option<PathBuf>,
+        glass: bool,
+        check_updates: bool,
+    ) -> Self {
+        let _ = check_updates;
         theme::apply(ctx);
         // Keep the native title bar dark whatever the OS theme is.
         ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark));

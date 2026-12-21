@@ -13,6 +13,7 @@ mod starter;
 mod status;
 mod store;
 mod ui;
+mod update;
 
 use std::{env, path::PathBuf};
 
@@ -26,13 +27,26 @@ fn main() -> eframe::Result {
         return Ok(());
     }
 
+    // `--updated` marks the restart after a self-update: confirm the start, skip the update check.
+    let mut args = env::args_os().skip(1).peekable();
+    let updated = args.next_if(|arg| arg == "--updated").is_some();
     // A folder argument opens that dashboard directly; otherwise start on the workspace list.
-    let folder = env::args_os().nth(1).map(PathBuf::from);
+    let folder = args.next().map(PathBuf::from);
+
+    #[cfg(windows)]
+    if let Err(message) = update::windows::startup(updated) {
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Info)
+            .set_title("Multi-Agent Explorer")
+            .set_description(message)
+            .show();
+        return Ok(());
+    }
 
     // Mica needs an alpha surface; some OpenGL drivers cannot make one, so retry opaque once.
-    let mut result = run(folder.clone(), cfg!(windows));
+    let mut result = run(folder.clone(), cfg!(windows), updated);
     if cfg!(windows) && result.is_err() {
-        result = run(folder, false);
+        result = run(folder, false, updated);
     }
     // Release builds have no console, so a failed window start would otherwise close silently.
     if let Err(error) = &result {
@@ -47,7 +61,7 @@ fn main() -> eframe::Result {
     result
 }
 
-fn run(folder: Option<PathBuf>, transparent: bool) -> eframe::Result {
+fn run(folder: Option<PathBuf>, transparent: bool, updated: bool) -> eframe::Result {
     eframe::run_native(
         "Multi-Agent Explorer",
         eframe::NativeOptions {
@@ -67,7 +81,16 @@ fn run(folder: Option<PathBuf>, transparent: bool) -> eframe::Result {
             let glass = transparent && window_vibrancy::apply_mica(cc, Some(true)).is_ok();
             #[cfg(not(windows))]
             let glass = false;
-            Ok(Box::new(ui::Launcher::new(&cc.egui_ctx, folder, glass)))
+            #[cfg(windows)]
+            if updated {
+                update::windows::confirm_started();
+            }
+            Ok(Box::new(ui::Launcher::new(
+                &cc.egui_ctx,
+                folder,
+                glass,
+                !updated,
+            )))
         }),
     )
 }
