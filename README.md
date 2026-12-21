@@ -8,7 +8,7 @@ MAX is not an AI harness and uses no tokens. It does not run or talk to any mode
 
 ## Download
 
-[Release v0.1.3](https://github.com/krsticlazar/multi-agent-explorer/releases/tag/v0.1.3) provides **Windows x86-64 only**. Download `max-0.1.3-windows-x86_64.exe` and `SHA256SUMS.txt`. Compare the PowerShell output of `Get-FileHash .\max-0.1.3-windows-x86_64.exe` with the corresponding SHA-256 value before opening the executable.
+[Release v0.1.4](https://github.com/krsticlazar/multi-agent-explorer/releases/tag/v0.1.4) provides **Windows x86-64 only**. Download `max-0.1.4-windows-x86_64.exe` and `SHA256SUMS.txt`. Compare the PowerShell output of `Get-FileHash .\max-0.1.4-windows-x86_64.exe` with the corresponding SHA-256 value before opening the executable.
 
 Linux and macOS builds remain unverified. For future releases that include Unix archives, download `max-<version>-<platform>.tar.gz` and its `.sha256` file. The platform names are `linux-x86_64`, `macos-aarch64` and `macos-x86_64`. Run `shasum -a 256 -c <archive>.sha256` from the download directory, then extract with `tar -xzf <archive>` in an empty directory and run `./max`.
 
@@ -49,7 +49,7 @@ The dialog shows the current and latest version, the platform and the download s
 
 A named mutex per exe path blocks a second update of the same exe and new starts while one runs. A read-only folder gives a clear error. There is no admin elevation, installer, service, scheduled task or helper exe, and nothing else is stored. Windows has no atomic replace for a running exe, so the swap is two renames; the rollback covers a failure between them. MAX does not touch `workspaces.txt`, Claude Code, Codex, terminals or any other process.
 
-Until the project owner sets the signing key (`RELEASE_PUBLIC_KEY` in `src/update/mod.rs`, see [docs/RELEASING.md](docs/RELEASING.md)), release builds do not check for updates and make no request. Debug builds read the environment variables `MAX_UPDATE_SERVER` and `MAX_UPDATE_KEY` for local testing; release builds contain no such override.
+Release signatures are checked against the public key in `src/update/mod.rs` (`RELEASE_PUBLIC_KEY`, see [docs/RELEASING.md](docs/RELEASING.md)). v0.1.3 and older have no updater, so replace them by hand once. Debug builds read the environment variables `MAX_UPDATE_SERVER` and `MAX_UPDATE_KEY` for local testing; release builds contain no such override.
 
 ## Privacy and network access
 

@@ -3,3 +3,7 @@
 /.worktrees/
 /BRIEF.md
 /KICKOFF.md
+
+# Signing keys must never be committed
+*.key
+/minisign.pub

@@ -6,7 +6,7 @@ GitHub Actions is currently blocked by a billing lock on the owner's account, so
 
 ## One-time owner setup: the signing key
 
-The production key is the owner's decision. Until `RELEASE_PUBLIC_KEY` in `src/update/mod.rs` holds a key, release builds make no update request at all.
+The owner created the production key on 2026-12-22 and its public key is in `RELEASE_PUBLIC_KEY` in `src/update/mod.rs`. The steps below record how it was made and apply again on rotation. If `RELEASE_PUBLIC_KEY` is ever empty, release builds make no update request at all.
 
 1. Install a minisign-compatible tool. Either:
    - `cargo install rsign2 --locked --version 0.7.0` (the command is `rsign`), or

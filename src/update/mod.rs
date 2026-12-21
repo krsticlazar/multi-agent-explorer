@@ -27,9 +27,9 @@ use sha2::{Digest, Sha256};
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 
 /// Minisign Ed25519 public key (the base64 line of `minisign.pub`) that signs `SHA256SUMS.txt`.
-/// OWNER-TODO: empty until the owner creates the production key (docs/RELEASING.md). With an
-/// empty key, release builds never check for updates and make no network request.
-pub const RELEASE_PUBLIC_KEY: &str = "";
+/// The private half stays with the owner (docs/RELEASING.md). With an empty key, release builds
+/// never check for updates and make no network request.
+pub const RELEASE_PUBLIC_KEY: &str = "RWRCp+EsSJNILUv+XQdDZzlxg2NHM1sLlbiN2PY2HqczGlOSHMjyhM22";
 
 const REPO: &str = "krsticlazar/multi-agent-explorer";
 const MAX_EXE_SIZE: u64 = 64 << 20;
