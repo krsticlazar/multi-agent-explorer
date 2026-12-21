@@ -2,7 +2,8 @@
 #![allow(dead_code)]
 
 //! Lucide icon constants. Codepoints come from lucide-static 1.94.0 `font/info.json`;
-//! the glyphs live in `assets/fonts/lucide-subset.ttf` (see its README).
+//! the glyphs live in `assets/fonts/lucide-subset.ttf` (see its README). Render them with
+//! `fonts::icon(size)`: in the text fonts these codepoints belong to other glyphs.
 
 pub const SEARCH: &str = "\u{e151}"; // search
 pub const X: &str = "\u{e1b2}"; // x

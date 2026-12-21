@@ -35,7 +35,6 @@ pub fn install(ctx: &egui::Context) {
 
     let proportional = fonts.families.entry(FontFamily::Proportional).or_default();
     proportional.insert(0, INTER.to_owned());
-    proportional.push(LUCIDE.to_owned());
     let defaults = proportional[1..].to_vec();
 
     let mut semibold = vec![INTER_SEMIBOLD.to_owned()];
@@ -46,9 +45,18 @@ pub fn install(ctx: &egui::Context) {
 
     let monospace = fonts.families.entry(FontFamily::Monospace).or_default();
     monospace.insert(0, MONO.to_owned());
-    monospace.push(LUCIDE.to_owned());
+    // Inter maps its own glyphs onto Lucide's Private Use Area codepoints, so icons need
+    // a family of their own instead of a fallback slot.
+    fonts
+        .families
+        .insert(FontFamily::Name("icons".into()), vec![LUCIDE.to_owned()]);
 
     ctx.set_fonts(fonts);
+}
+
+/// The Lucide icon font: render every `icons::*` constant with this.
+pub fn icon(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("icons".into()))
 }
 
 pub fn semibold(size: f32) -> FontId {

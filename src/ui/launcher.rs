@@ -202,7 +202,11 @@ impl Launcher {
         if let Some(error) = &self.error {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = theme::S2;
-                ui.label(RichText::new(icons::ALERT).color(theme::FAILED));
+                ui.label(
+                    RichText::new(icons::ALERT)
+                        .font(fonts::icon(theme::BODY))
+                        .color(theme::FAILED),
+                );
                 ui.label(RichText::new(error).color(theme::FAILED));
             });
             ui.add_space(theme::S4);
@@ -278,7 +282,7 @@ fn workspace_row(ui: &mut egui::Ui, folder: &Path) -> Option<RowAction> {
         egui::vec2(80.0, 24.0),
     );
     let chevron = motion::hover(ui.ctx(), id.with("chevron"), hovered);
-    let icon_font = egui::FontId::proportional(16.0);
+    let icon_font = fonts::icon(16.0);
     ui.painter().text(
         egui::pos2(rect.left() + theme::S4 + 8.0, rect.center().y),
         egui::Align2::CENTER_CENTER,

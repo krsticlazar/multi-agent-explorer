@@ -97,7 +97,7 @@ fn control(
     let ghost = kind == Kind::Ghost;
     let font = FontId::proportional(if ghost { theme::SMALL } else { theme::BODY });
     let text_galley = (!text.is_empty()).then(|| galley(ui, text, font));
-    let icon_galley = icon.map(|i| galley(ui, i, FontId::proportional(ICON_SIZE)));
+    let icon_galley = icon.map(|i| galley(ui, i, fonts::icon(ICON_SIZE)));
     let parts: Vec<&Arc<Galley>> = icon_galley.iter().chain(text_galley.iter()).collect();
     let gap = theme::S1 + 2.0;
     let content =
@@ -209,7 +209,7 @@ pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str) -> Response {
         pos2(response.rect.left() + 15.0, response.rect.center().y),
         egui::Align2::CENTER_CENTER,
         icons::SEARCH,
-        FontId::proportional(ICON_SIZE),
+        fonts::icon(ICON_SIZE),
         theme::TEXT_TERTIARY,
     );
     response
@@ -306,7 +306,7 @@ pub fn tabs<T: PartialEq + Copy>(
         .iter()
         .map(|(_, icon, label)| {
             (
-                galley(ui, icon, FontId::proportional(ICON_SIZE)),
+                galley(ui, icon, fonts::icon(ICON_SIZE)),
                 galley(ui, label, FontId::proportional(theme::BODY)),
             )
         })
@@ -405,7 +405,7 @@ pub fn section_heading(ui: &mut Ui, icon: Option<&str>, text: &str) {
         if let Some(icon) = icon {
             ui.label(
                 RichText::new(icon)
-                    .size(ICON_SIZE)
+                    .font(fonts::icon(ICON_SIZE))
                     .color(theme::TEXT_TERTIARY),
             );
         }
@@ -431,7 +431,11 @@ pub fn property_row(ui: &mut Ui, label: &str, add_value: impl FnOnce(&mut Ui)) {
 pub fn empty_state(ui: &mut Ui, icon: &str, title: &str, detail: Option<&str>) {
     ui.vertical(|ui| {
         ui.add_space(theme::S4);
-        ui.label(RichText::new(icon).size(20.0).color(theme::TEXT_TERTIARY));
+        ui.label(
+            RichText::new(icon)
+                .font(fonts::icon(20.0))
+                .color(theme::TEXT_TERTIARY),
+        );
         ui.label(RichText::new(title).color(theme::TEXT_PRIMARY));
         if let Some(detail) = detail {
             ui.label(RichText::new(detail).color(theme::TEXT_SECONDARY));

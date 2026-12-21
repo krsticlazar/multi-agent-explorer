@@ -275,7 +275,7 @@ impl eframe::App for App {
                     ui.spacing_mut().item_spacing.x = theme::S2;
                     ui.label(
                         RichText::new(icons::SHIELD)
-                            .size(theme::SMALL)
+                            .font(fonts::icon(theme::SMALL))
                             .color(theme::TEXT_TERTIARY),
                     );
                     ui.label(
@@ -373,20 +373,6 @@ fn right_aligned<R>(
         ui.request_repaint();
     }
     out
-}
-
-fn dot(ui: &mut egui::Ui, color: egui::Color32) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
-    ui.painter().circle_filled(rect.center(), 3.0, color);
-}
-
-fn status_label(ui: &mut egui::Ui, status: Status) {
-    let color = theme::status_color(status);
-    dot(ui, color);
-    ui.add(
-        Label::new(RichText::new(status.label()).color(color))
-            .wrap_mode(egui::TextWrapMode::Extend),
-    );
 }
 
 #[cfg(test)]
