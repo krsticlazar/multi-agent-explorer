@@ -283,13 +283,10 @@ pub fn status_text(ui: &mut Ui, status: Status) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = theme::S1;
         let color = theme::status_color(status);
-        // Wide enough for the pulse ring, and the same for every status.
+        // The same lamp slot as a pill. A legend is a key, not a live session, so it never
+        // pulses: the Overview would otherwise repaint at 10 fps with nothing running.
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
-        let pulse = ui
-            .is_rect_visible(rect)
-            .then(|| status_pulse(ui, status))
-            .flatten();
-        paint_lamp(ui.painter(), rect.center(), color, pulse);
+        paint_lamp(ui.painter(), rect.center(), color, None);
         ui.label(RichText::new(status.label()).color(color));
     });
 }
