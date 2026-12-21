@@ -61,8 +61,6 @@ impl Filters {
     }
 
     fn show(&mut self, ui: &mut egui::Ui, sessions: &[Session]) {
-        widgets::search_field(ui, &mut self.query, "Search sessions");
-        ui.add_space(theme::S2);
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.x = theme::S2;
             ui.columns(4, |columns| {
@@ -223,13 +221,11 @@ impl List {
         self.shown.as_deref().unwrap()
     }
 
-    #[allow(dead_code)] // Used by the group chevron in the next piece.
     fn toggle(&mut self, id: egui::Id) {
         self.groups.toggle(id);
         self.shown = None;
     }
 
-    #[allow(dead_code)] // Used by the expand/collapse-all button in the next piece.
     fn set_all(&mut self, expanded: bool) {
         self.groups.set_all(expanded);
         self.shown = None;
@@ -274,6 +270,45 @@ pub(super) fn session_list(
     selected: &mut Option<Selection>,
     list: &mut List,
 ) {
+    let forced = list.filters.is_active();
+    let rows = list.rows(sessions);
+    let any_open = rows.iter().any(|r| r.expanded);
+    let any_group = rows.iter().any(|r| r.descendants > 0);
+    let mut set_all = None;
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), theme::CONTROL_HEIGHT),
+        Layout::right_to_left(Align::Center),
+        |ui| {
+            let enabled = any_group && !forced;
+            let (icon, label) = if any_open {
+                (icons::CHEVRON_RIGHT, "Collapse all")
+            } else {
+                (icons::CHEVRON_DOWN, "Expand all")
+            };
+            let tip = match (forced, any_group, any_open) {
+                (true, ..) => "Search and filters show every match",
+                (_, false, _) => "No subagents",
+                (_, _, true) => "Show only top-level sessions",
+                _ => "Show every subagent",
+            };
+            ui.add_enabled_ui(enabled, |ui| {
+                let button = widgets::button(ui, Some(icon), label);
+                let button = if enabled {
+                    button.on_hover_text(tip)
+                } else {
+                    button.on_disabled_hover_text(tip)
+                };
+                if button.clicked() {
+                    set_all = Some(!any_open);
+                }
+            });
+            widgets::search_field(ui, &mut list.filters.query, "Search sessions");
+        },
+    );
+    if let Some(expanded) = set_all {
+        list.set_all(expanded);
+    }
+    ui.add_space(theme::S2);
     list.filters.show(ui, sessions);
     ui.add_space(theme::S3);
     let root_text = root.to_string_lossy();
@@ -304,6 +339,7 @@ pub(super) fn session_list(
     let today = localtime::seconds(now, localtime::utc_offset(now)).div_euclid(86_400);
     // Rows touch, so tree rails run unbroken from one row to the next.
     ui.spacing_mut().item_spacing.y = 0.0;
+    let mut to_toggle = None;
     ScrollArea::vertical().id_salt("sessions_scroll").show_rows(
         ui,
         theme::ROW_HEIGHT,
@@ -314,22 +350,43 @@ pub(super) fn session_list(
                 let session = &sessions[row.index];
                 let status = display_status(session);
                 let name = display_name(session);
-                if session_row(
-                    ui,
-                    session,
-                    status,
-                    &name,
-                    row.depth,
-                    sibling_rails(rows, position),
-                    today,
-                    session.last_activity.and_then(localtime::utc_offset),
-                    is_selected(selected.as_ref(), session),
-                ) {
+                let (clicked, toggle) = ui
+                    .scope(|ui| {
+                        if let Some(parent) = row.parent {
+                            // Shares the parent chevron's animation, so children fade in as it turns.
+                            let fade = motion::select(
+                                ui.ctx(),
+                                group_id(&sessions[parent]).with("expand"),
+                                true,
+                            );
+                            ui.multiply_opacity(fade);
+                        }
+                        session_row(
+                            ui,
+                            session,
+                            status,
+                            &name,
+                            &row,
+                            forced,
+                            sibling_rails(rows, position),
+                            today,
+                            session.last_activity.and_then(localtime::utc_offset),
+                            is_selected(selected.as_ref(), session),
+                        )
+                    })
+                    .inner;
+                if clicked {
                     *selected = Some((session.provider, session.row_key().to_owned()));
+                }
+                if toggle {
+                    to_toggle = Some(group_id(session));
                 }
             }
         },
     );
+    if let Some(id) = to_toggle {
+        list.toggle(id);
+    }
 }
 
 /// For the row at `position`, whether each rail column (0 = children of a root) continues
@@ -381,12 +438,13 @@ fn session_row(
     session: &Session,
     status: Status,
     name: &str,
-    depth: usize,
+    row: &Row,
+    forced: bool,
     rails: [bool; 4],
     today: i128,
     utc_offset: Option<i64>,
     selected: bool,
-) -> bool {
+) -> (bool, bool) {
     let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), theme::ROW_HEIGHT));
     let id = ui.make_persistent_id((provider_name(session.provider), session.row_key()));
     let response = ui.interact(rect, id, egui::Sense::click());
@@ -401,11 +459,38 @@ fn session_row(
         selected,
         response.has_focus(),
     );
-    // Children sit under their parent, one 16 pt step per level.
-    let depth = depth.min(4);
-    let x0 = rect.left() + theme::S3;
-    let text_left = x0 + 16.0 * depth as f32;
-    widgets::tree_guides(ui.painter(), rect, depth, 16.0, x0, &rails);
+    // Every row has a 16 pt disclosure slot; children's rails descend from its center.
+    let depth = row.depth.min(4);
+    let has_group = row.descendants > 0;
+    let x0 = rect.left() + theme::S1;
+    let slot_left = x0 + 16.0 * depth as f32;
+    let text_left = slot_left + 16.0;
+    let end = if has_group {
+        slot_left - theme::S1
+    } else {
+        text_left - theme::S1
+    };
+    widgets::tree_guides(ui.painter(), rect, depth, 16.0, x0, end, &rails);
+    let mut toggle = false;
+    if response.has_focus() && has_group && !forced {
+        // Keep Left/Right for the group instead of moving focus.
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                id,
+                egui::EventFilter {
+                    horizontal_arrows: true,
+                    ..Default::default()
+                },
+            )
+        });
+        let (left, right) = ui.input(|i| {
+            (
+                i.modifiers.is_none() && i.key_pressed(egui::Key::ArrowLeft),
+                i.modifiers.is_none() && i.key_pressed(egui::Key::ArrowRight),
+            )
+        });
+        toggle = if row.expanded { left } else { right };
+    }
 
     let mut right = ui.new_child(
         egui::UiBuilder::new()
@@ -413,25 +498,42 @@ fn session_row(
             .max_rect(rect.shrink2(egui::vec2(theme::S3, 0.0)))
             .layout(Layout::right_to_left(Align::Center)),
     );
-    let pill = widgets::status_pill(&mut right, status);
+    widgets::status_pill(&mut right, status);
+    if has_group && !row.expanded {
+        right.style_mut().interaction.selectable_labels = false;
+        let small =
+            |text: String, color| Label::new(RichText::new(text).size(theme::SMALL).color(color));
+        right.add_space(theme::S2);
+        let count = row.descendants;
+        right.add(small(
+            format!("{count} subagent{}", if count == 1 { "" } else { "s" }),
+            theme::TEXT_TERTIARY,
+        ));
+        if row.running > 0 {
+            right.add_space(theme::S2);
+            right.add(small(format!("{} running", row.running), theme::RUNNING));
+            right.add_space(4.0);
+            widgets::lamp(&mut right, theme::RUNNING);
+        }
+    }
     let text_rect = egui::Rect::from_min_max(
         egui::pos2(text_left, rect.top() + 6.0),
-        egui::pos2(pill.rect.left() - theme::S2, rect.bottom() - 6.0),
+        egui::pos2(right.min_rect().left() - theme::S2, rect.bottom() - 6.0),
     );
-    let mut row = ui.new_child(
+    let mut text = ui.new_child(
         egui::UiBuilder::new()
             .id_salt(id)
             .max_rect(text_rect)
             .layout(Layout::top_down(Align::Min)),
     );
-    row.spacing_mut().item_spacing.y = 2.0;
-    row.style_mut().interaction.selectable_labels = false;
+    text.spacing_mut().item_spacing.y = 2.0;
+    text.style_mut().interaction.selectable_labels = false;
     let name_text = if depth == 0 {
         RichText::new(name).font(fonts::semibold(theme::BODY))
     } else {
         RichText::new(name).size(theme::BODY)
     };
-    row.add(Label::new(name_text.color(theme::TEXT_PRIMARY)).truncate());
+    text.add(Label::new(name_text.color(theme::TEXT_PRIMARY)).truncate());
     let metadata = [
         provider_name(session.provider),
         &row_metadata(session, name, today, utc_offset),
@@ -440,7 +542,7 @@ fn session_row(
     .filter(|part| !part.is_empty())
     .collect::<Vec<_>>()
     .join(" · ");
-    row.add(
+    text.add(
         Label::new(
             RichText::new(metadata)
                 .size(theme::SMALL)
@@ -449,7 +551,47 @@ fn session_row(
         .truncate(),
     );
     // Re-register after the child labels so the row stays the topmost click target.
-    ui.interact(rect, id, egui::Sense::click()).clicked()
+    let clicked = ui.interact(rect, id, egui::Sense::click()).clicked();
+    if has_group {
+        let center = egui::pos2(slot_left + 8.0, rect.center().y);
+        let ctx = ui.ctx().clone();
+        let open = motion::select(&ctx, group_id(session).with("expand"), row.expanded);
+        let (hover, color) = if forced {
+            (0.0, theme::TEXT_TERTIARY)
+        } else {
+            let hit =
+                egui::Rect::from_center_size(center, egui::vec2(24.0, theme::ROW_HEIGHT - 2.0));
+            // CLICK without FOCUSABLE keeps the Tab order on rows.
+            let chevron = ui.interact(hit, id.with("chevron"), egui::Sense::CLICK);
+            let words = if row.expanded {
+                "Collapse subagents"
+            } else {
+                "Expand subagents"
+            };
+            chevron.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, words));
+            let chevron = chevron
+                .on_hover_text(words)
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            toggle |= chevron.clicked();
+            let hover = motion::hover(&ctx, id.with("chevron-hover"), chevron.hovered());
+            (
+                hover,
+                theme::TEXT_SECONDARY.lerp_to_gamma(theme::TEXT_PRIMARY, hover),
+            )
+        };
+        let painter = ui.painter();
+        painter.rect_filled(
+            egui::Rect::from_center_size(center, egui::Vec2::splat(20.0)),
+            theme::R_SM,
+            theme::CONTROL_HOVER.gamma_multiply(hover),
+        );
+        let galley =
+            painter.layout_no_wrap(icons::CHEVRON_RIGHT.to_owned(), fonts::icon(14.0), color);
+        let angle = open * std::f32::consts::FRAC_PI_2;
+        let pos = center - egui::emath::Rot2::from_angle(angle) * (galley.size() / 2.0);
+        painter.add(egui::epaint::TextShape::new(pos, galley, color).with_angle(angle));
+    }
+    (clicked, toggle)
 }
 
 fn row_metadata(session: &Session, name: &str, today: i128, utc_offset: Option<i64>) -> String {

@@ -496,14 +496,15 @@ pub fn row_background(ui: &Ui, rect: Rect, id: Id, hovered: bool, selected: bool
 /// Guides for a row at `depth`. `continues[l]` says the rail of column `l` runs on below this
 /// row: for an ancestor column, the ancestor has a later sibling; for the row's own column
 /// (`depth - 1`), the row has one. A row without a later sibling ends its rail in a rounded
-/// elbow; one with a later sibling gets a straight rail and a tick. Text starts at
-/// `x0 + depth * indent`.
+/// elbow; one with a later sibling gets a straight rail and a tick. The elbow or tick ends at
+/// `end` (an x position); rail column `l` sits at `x0 + (l + 0.5) * indent`.
 pub fn tree_guides(
     painter: &Painter,
     rect: Rect,
     depth: usize,
     indent: f32,
     x0: f32,
+    end: f32,
     continues: &[bool],
 ) {
     if depth == 0 {
@@ -520,7 +521,6 @@ pub fn tree_guides(
     }
     let x = column(depth - 1);
     let y = painter.round_to_pixel_center(rect.center().y);
-    let end = x0 + depth as f32 * indent - theme::S1;
     if continues.get(depth - 1).copied().unwrap_or(false) {
         painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], stroke);
         painter.line_segment([pos2(x, y), pos2(end, y)], stroke);
