@@ -6,6 +6,7 @@ mod motion;
 mod overview;
 mod theme;
 mod tree;
+mod update;
 mod widgets;
 
 use std::{

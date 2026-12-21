@@ -4,9 +4,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use eframe::egui::{self, Button, CentralPanel, Label, MenuBar, Panel, RichText};
+use eframe::egui::{self, Align, Button, CentralPanel, Label, Layout, MenuBar, Panel, RichText};
 
-use super::{App, fonts, icons, motion, theme, widgets};
+use super::{App, fonts, icons, motion, theme, update::Updater, widgets};
 
 const NEW_WINDOW: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
     egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
@@ -23,6 +23,7 @@ pub struct Launcher {
     icon: Option<egui::TextureHandle>,
     /// OS backdrop (Mica) shows through the translucent canvas.
     glass: bool,
+    update: Updater,
 }
 
 impl Launcher {
@@ -33,7 +34,6 @@ impl Launcher {
         glass: bool,
         check_updates: bool,
     ) -> Self {
-        let _ = check_updates;
         theme::apply(ctx);
         // Keep the native title bar dark whatever the OS theme is.
         ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark));
@@ -54,6 +54,7 @@ impl Launcher {
             title: String::new(),
             icon,
             glass,
+            update: Updater::new(ctx, check_updates),
         };
         if let Some(folder) = folder {
             launcher.open(folder);
@@ -171,6 +172,9 @@ impl Launcher {
                 if ui.button("Exit").clicked() {
                     ui.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                self.update.indicator(ui)
             });
         });
     }
@@ -360,6 +364,7 @@ impl eframe::App for Launcher {
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.update.poll(ctx);
         if let Some(app) = &mut self.open {
             eframe::App::logic(app, ctx, frame);
         }
@@ -410,6 +415,8 @@ impl eframe::App for Launcher {
                     .show(ui, |ui| self.list(ui));
             }
         }
+        let reopen = self.open.as_ref().map(|app| app.root.as_path());
+        self.update.dialog(&ctx, reopen);
     }
 }
 

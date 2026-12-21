@@ -760,7 +760,7 @@ fn show_details(ui: &mut egui::Ui, session: &Session) {
     }
 }
 
-fn open_url(url: &str) {
+pub(super) fn open_url(url: &str) {
     let program = if cfg!(windows) {
         "explorer.exe"
     } else if cfg!(target_os = "macos") {
