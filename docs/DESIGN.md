@@ -1,20 +1,160 @@
 # Multi-Agent Explorer (MAX)
 
 GUI design for MAX, a compact, dark egui desktop monitor for one project
-folder.
+folder. This is the single visual specification: every screen takes its
+colors, type, spacing, radii, shadows, icons and motion from the design
+system in `src/ui/` described here.
 
 ## Direction
 
 - Product: a read-only desk monitor that shows which Claude Code and Codex
   agents work in one project folder, for the developer who runs them.
-- Character: quiet, exact, watchful.
-- World: an instrument panel on a night shift. Graphite surfaces, small
-  indicator lamps, tabular readouts.
-- Moment: the Overview status bar, the one place where several status hues
-  sit side by side.
-- Signature: the status lamp, a 6 pt colored dot before the exact status
-  label. Status hues appear only on lamps, status labels and the status bar.
-  The chrome stays neutral: no provider colors, no gradients, no animations.
+- Character: quiet, exact, watchful. A premium desktop tool in the family of
+  Linear and Raycast, not a web dashboard and not a default egui demo.
+- World: an instrument panel at night. A graphite backdrop with a faint cool
+  light from above, translucent glass panels resting on it, small indicator
+  lamps and tabular readouts.
+- Signature: the status lamp. Status hues appear only on lamps, status pills,
+  the status bar and counts. The chrome stays neutral graphite with one
+  restrained periwinkle accent for selection, focus, the open tab and the
+  primary action.
+- Restraint: no gradient washes on content, no glow halos, no decorative
+  motion. Only the backdrop carries a gradient, and only a Running lamp moves
+  without user input.
+
+## Layers
+
+From back to front:
+
+1. Backdrop: the window background. `CANVAS` with a soft vertical light: the
+   top 40% blends from `BACKDROP_TOP` down into `CANVAS` (one painted mesh,
+   drawn once per frame behind all panels).
+2. Glass: panels and cards. A translucent white fill over the backdrop, a
+   1 pt white hairline, a 1 pt brighter top highlight, 12 pt radius and a
+   soft medium shadow. Text never sits directly on a gradient without a
+   glass layer or an opaque control behind it.
+3. Controls: inputs, dropdowns and buttons on glass. A slightly stronger
+   translucent fill and hairline, 8 pt radius.
+4. Raised: menus, dropdown lists and tooltips. Nearly opaque `RAISED`, a
+   hairline and a large shadow, so they read over any content.
+
+This is level 1 glass: simulated translucency over an app-painted backdrop.
+There is no real backdrop blur (see "Glass levels").
+
+## Tokens
+
+All tokens live in `src/ui/theme.rs`. Colors are sRGB; `wa(n)` means
+`Color32::from_white_alpha(n)` (premultiplied white at alpha n of 255).
+
+| Token | Value | Use |
+| --- | --- | --- |
+| `CANVAS` | `#0F1013` | window background |
+| `BACKDROP_TOP` | `#181A20` | top of the backdrop light |
+| `GLASS` | `wa(9)` (3.5%) | panels, cards |
+| `GLASS_STROKE` | `wa(18)` (7%) | panel and card hairline |
+| `GLASS_HIGHLIGHT` | `wa(14)` | 1 pt top edge of glass |
+| `CONTROL` | `wa(10)` | text fields, dropdowns, secondary buttons |
+| `CONTROL_HOVER` | `wa(18)` | hovered control |
+| `CONTROL_ACTIVE` | `wa(26)` | pressed or open control |
+| `CONTROL_STROKE` | `wa(20)` | control hairline |
+| `CONTROL_STROKE_HOVER` | `wa(40)` | hovered control hairline |
+| `ROW_HOVER` | `wa(11)` | hovered list row |
+| `RAISED` | `#1B1C21`, alpha 248 | menus, popups, tooltips |
+| `TEXT_PRIMARY` | `#EDEDF0` | names, values, titles |
+| `TEXT_SECONDARY` | `#A3A5AD` | labels, metadata |
+| `TEXT_TERTIARY` | `#868892` | hints, footer, placeholders |
+| `ACCENT` | `#8E9BFF` | selection bar, tab indicator, focus ring, primary fill |
+| `ACCENT_SOFT` | `ACCENT` at 14% | selected row and active filter fill |
+| `ON_ACCENT` | `#0F1013` | text on an `ACCENT` fill |
+
+Status colors are unchanged from v1, because they were already tuned for
+contrast: Running `#6FD08C`, Idle = `TEXT_SECONDARY`, Completed `#6CC9B9`,
+Waiting/Question/Blocked/Partial/Rate Limited `#E3C26D`, Failed `#F2878F`,
+Interrupted `#F0A174`, Unknown `#9C9EA5`. A status pill fills with its color
+at 12% alpha.
+
+Contrast: every text token and status color must reach 4.5:1 against the
+effective glass color (`GLASS` over `CANVAS`) and against `RAISED`. A unit
+test in `theme.rs` computes these ratios from sRGB relative luminance.
+
+### Type
+
+Inter for interface text, JetBrains Mono for IDs, paths, clocks, counts and
+token totals. Both are bundled from `assets/fonts/` under the SIL Open Font
+License 1.1; egui's default fonts stay as a fallback for other scripts.
+
+| Role | Font | Size (pt) |
+| --- | --- | --- |
+| Display (Overview total) | Inter SemiBold | 28 |
+| Title (project, session) | Inter SemiBold | 18 |
+| Heading (section, card title) | Inter SemiBold | 13 |
+| Body, Button | Inter Regular | 13 |
+| Strong body (top-level row name) | Inter SemiBold | 13 |
+| Small (metadata, footer) | Inter Regular | 11.5 |
+| Monospace | JetBrains Mono | 12 |
+
+Ratio about 1.125 for a dense tool. Sentence case everywhere; no all-caps
+labels.
+
+### Spacing, radii, shadows
+
+- 4 pt grid: `S1` 4, `S2` 8, `S3` 12, `S4` 16, `S6` 24, `S8` 32.
+- Controls are 30 pt tall. List rows are 44 pt tall (fixed, so the list stays
+  virtualized with `ScrollArea::show_rows`).
+- Radii: `R_XS` 4 (tags, scroll handle), `R_SM` 6 (rows, small buttons),
+  `R_MD` 8 (controls, menus, tooltips), `R_LG` 12 (panels, cards),
+  `R_PILL` (status pills, tab indicator).
+- Shadows: `SHADOW_PANEL` offset (0, 6), blur 20, black 30%;
+  `SHADOW_POPUP` offset (0, 10), blur 28, black 50%. Only glass panels,
+  cards and raised layers cast shadows.
+
+### Icons
+
+Lucide (ISC license), bundled as an icon font subset in `assets/fonts/` (only
+the glyphs `icons.rs` names; see `assets/fonts/README.md`) and added as the
+lowest-priority fallback to both font families, so an icon is a `&str` constant from
+`src/ui/icons.rs` inside any `RichText`. Icons are 14 pt in controls and rows,
+16 pt in headers. Icons always sit next to text or carry a tooltip and an
+accessible name; they never replace a label that a test or screen reader
+needs.
+
+### Motion
+
+All durations and easing live in `src/ui/motion.rs` and use egui's
+`animate_bool_with_time_and_easing` and `animate_value_with_time`, which
+repaint only while a value moves. Idle frames do not repaint faster than the
+existing one-second tick.
+
+| Motion | Duration | Easing |
+| --- | --- | --- |
+| Hover fill and border | 140 ms | cubic out |
+| Press feedback (fill steps up) | 80 ms | linear |
+| Row selection fill and accent bar | 180 ms | cubic out |
+| Tab indicator slide | 220 ms | cubic in-out |
+| Panel content fade on tab or selection change | 240 ms | cubic out |
+| Popups and collapsing (`style.animation_time`) | 160 ms | egui default |
+
+The Running lamp breathes: a soft ring around the lamp fades in and out over
+2 s. It repaints at most 15 times a second, and only while a Running lamp is
+on screen. With nothing running, MAX keeps its one-second tick.
+
+Animations never delay an action: clicks act on the frame they arrive.
+
+## Components (`src/ui/widgets.rs`)
+
+- `glass_frame` / `card`: glass panel with stroke, top highlight, shadow.
+- `button` (secondary), `primary_button`, `ghost_button`, `icon_button`:
+  animated hover fill and border, press step, optional leading icon.
+- `search_field`: text field with a leading search icon.
+- `filter_combo`: dropdown chip; an active filter shows its value on
+  `ACCENT_SOFT`.
+- `lamp`, `status_pill`: lamp plus exact status label in the status color;
+  the pill adds a 12% tint.
+- `tabs`: segmented control with a sliding indicator.
+- `stat`: a count with its label for the header strip.
+- `section_heading`, `property_row`: details layout.
+- `empty_state`: icon, one line, optional action.
+- `copy_button`: icon button that shows `Copied` for 1.5 s.
 
 ## Main window
 
@@ -22,178 +162,106 @@ folder.
 +------------------------------------------------------------------------------+
 | File                                                                         |
 +------------------------------------------------------------------------------+
-| example-project                                          * Live  14:32:05    |
+| example-project                                     ( * Live  14:32:05 )     |
 | D:\Example\example-project                                                   |
-|                                                                              |
-| Sessions  Overview    Sessions 8  * Running 3  * Idle 2  * Completed 3       |
-| ========                                                                     |
+| [ Sessions | Overview ]        11 sessions  * 3 running  * 2 idle  * 6 done  |
 +--------------------------------------+---------------------------------------+
-| Search sessions                      | Backend Worker                        |
-| [Status v] [Provider v] [Model] [Role]| * Running  Codex                     |
-|                                      |                                       |
-| Director                 * Running   | Role              Worker              |
-| Claude Code · sonnet · 14:32:01      | ...                                   |
-|   | Kuhn · reader        * Idle      |                                       |
-|   | Claude Code · sonnet · 14:30:12  |                                       |
-|   | TASK-008 Backend     * Running   | [Open in Codex]                       |
-+--------------------------------------+---------------------------------------+
+| .------------------------------------.  .------------------------------------.|
+| | (Q Search sessions               ) |  | Backend Worker                     ||
+| | [Status v][Provider v][Model v][Role v] | (* Running) Codex                ||
+| |                                    |  |                                    ||
+| | Director                (* Running)|  | Session                            ||
+| | Claude Code · sonnet · 14:32:01    |  |   Role            Worker           ||
+| | '- Kuhn · reader        (* Idle)   |  |   ...                              ||
+| | '- TASK-008 Backend     (* Running)|  | [Open in Codex]                    ||
+| '------------------------------------'  '------------------------------------'|
 | Local monitoring · Read-only · Refresh 5 s                                   |
 +------------------------------------------------------------------------------+
 ```
 
-- The File menu holds Open folder..., Open recent, Refresh workspace (F5),
-  Close workspace and Exit. Refresh workspace restarts the scan of the open
-  folder from scratch.
-- One header strip holds the project name (20 pt), its full path (12 pt
-  monospace, secondary), `Live` with a green lamp and the last refresh time in
-  local `HH:mm:ss`, then the tabs on the left and the count strip on the right.
-  Show `Scanning` before the first result and `Refresh error` when a refresh
-  fails. Retain the last successful time when available.
-- Tabs are plain text. The open tab is primary text with a 2 pt off-white
-  underline on the header's bottom hairline; the others are secondary text.
-- The count strip summarizes the full project across tabs and filters: total
-  sessions plus Running, Idle and Completed, each with its lamp and label.
-- Sessions has the session tree on the left (45% of the body width, background
-  fill) and details on the right (surface fill). Each pane scrolls on its own.
-  Overview uses the whole body.
-
-## Theme and density
-
-Use opaque sRGB colors from one graphite ramp. Depth comes from surface steps
-and 1 pt hairlines, not shadows; only popups keep a soft neutral shadow.
-
-| Fill or border | Hex |
-| --- | --- |
-| Window background, list pane | `#141518` |
-| Surface: details pane, cards, inactive controls | `#1A1B1F` |
-| Hovered row or control | `#222328` |
-| Selected row or card | `#2A2B31` |
-| Hairlines and control borders | `#2F3036` |
-| Hovered and open control border | `#4A4C53` |
-
-There is no extra accent hue. Off-white primary text marks the selection (a
-2 pt bar on the left edge of the selected row or card), the open tab, keyboard
-focus outlines, and fills the one primary button per screen (Open folder... in
-the workspace list, Open in Codex in details) with background-colored text
-(14.93:1).
-
-Contrast ratios below are computed from sRGB relative luminance. All listed
-foregrounds meet **4.5:1** against the background and all three surface
-fills. The minimum is **5.27:1**.
-
-| Foreground or exact status label | Hex | Background | Surface | Hover | Selected |
-| --- | --- | ---: | ---: | ---: | ---: |
-| Primary text | `#E8E8EB` | 14.93:1 | 14.07:1 | 12.82:1 | 11.54:1 |
-| Secondary text | `#A4A6AD` | 7.51:1 | 7.08:1 | 6.45:1 | 5.80:1 |
-| Running | `#6FD08C` | 9.63:1 | 9.08:1 | 8.27:1 | 7.44:1 |
-| Idle | `#A4A6AD` | 7.51:1 | 7.08:1 | 6.45:1 | 5.80:1 |
-| Completed | `#6CC9B9` | 9.30:1 | 8.76:1 | 7.99:1 | 7.18:1 |
-| Waiting, Question, Blocked, Partial, Rate Limited | `#E3C26D` | 10.61:1 | 10.00:1 | 9.11:1 | 8.20:1 |
-| Failed | `#F2878F` | 7.51:1 | 7.08:1 | 6.45:1 | 5.80:1 |
-| Interrupted | `#F0A174` | 8.74:1 | 8.24:1 | 7.51:1 | 6.76:1 |
-| Unknown | `#9C9EA5` | 6.82:1 | 6.43:1 | 5.86:1 | 5.27:1 |
-
-Render every status as a 6 pt colored dot plus the exact text label in the
-status color, with no frame. Use the display status from PROPOSAL Q7. Waiting
-is reserved pending a reliable signal.
-
-- Use egui default fonts (Ubuntu Light, Hack). egui has one weight, so build
-  hierarchy from size and text role: 20 pt for the project and session title,
-  15 pt for section headings, 14 pt for body and controls, 12 pt for metadata
-  and the footer. Use monospace for IDs, paths, counts, clock and token totals.
-- Spacing sits on a 4 pt grid: 4 pt inline gaps, 8 pt between related items,
-  16 pt panel padding, 24 pt between sections. Controls are 28 pt tall.
-- Radii: 6 pt for controls, rows and tree cards, 8 pt for cards and popups.
+- The File menu holds New window, Open folder..., Open recent, Refresh
+  workspace (F5), Close workspace and Exit, on a slim bar over the backdrop.
+- The header sits on the backdrop: the project name (Title), its full path
+  (Monospace, tertiary), and on the right a live pill with the state
+  (`Scanning`, `Live` with a Running lamp, `Partial`, `Stale`, `Refresh
+  error`) and the clock, with "Last refresh" on hover.
+- Below it the tabs (segmented control, sliding indicator) and the count
+  strip: total sessions plus Running, Idle and Completed with lamps.
+- Sessions: two glass panels with an 12 pt gap, the list at 45% (min 456 pt)
+  and details filling the rest. Overview: one scrolling column of glass cards
+  over the backdrop. Panel content fades in over 240 ms on tab change.
+- The footer is a quiet status line in tertiary Small text with icons.
 
 ## Session list
 
-The list is one tree of all sessions; there is no separate tree tab.
+Behavior is unchanged from v1 (see PLAN.md and the tests in
+`src/ui/explorer.rs`): one tree of all sessions, newest activity first, search
+across name, ID, role, model and task, four filters applied together, the
+tree built from visible rows, selection kept by provider and ID.
 
-- Each row is 48 pt tall with 12 pt side padding: name and status on the first
-  line, then provider, role, model and last activity in 12 pt secondary text.
-  Use local time for last activity and include the date for activity before
-  today.
-- Top-level sessions sort by last activity, newest first, with missing times
-  last; ties break by name and then ID. Children follow the same order under
-  their parent. Include active and historical sessions.
-- Parent edges come from `parent_id`, plus the starter edge: Codex workers
-  with a task and no parent go under the single Claude session whose role is
-  Orchestrator. Children are indented 16 pt per level (up to four levels)
-  beside a 1 pt hairline. The tree is built from the rows that pass search and
-  filters, so a child whose parent is filtered out or missing is a top-level
-  row, and a parent cycle cannot hide a session.
-- A named subagent reads `Name · role`, for example `Kuhn · reader`.
-- Use case-insensitive substring search across name, ID, role, model, and
-  current task. Status, Provider, Model and Role filters sit in one row; an
-  unset filter shows its name in secondary text and means All. Apply search
-  and filters together.
-- Clicking a row opens its details. Keep selection by provider and session ID
-  across refreshes, even when a row moves. A hidden selection can stay open
-  in details while filters are active.
+- Rows are 44 pt: the name (top-level sessions in Inter SemiBold primary,
+  subagents in Regular primary) and the status pill on the first line, then
+  provider, role, model and last activity in Small secondary text.
+- Hierarchy: children indent 16 pt per level (up to four levels). Each child
+  draws a tree guide: a 1 pt vertical hairline for its ancestors and a rounded
+  elbow into its own row, so parent and subagents read as one group at a
+  glance.
+- Hover fades in `ROW_HOVER`. Selection fades in `ACCENT_SOFT` and grows a
+  2 pt accent bar on the left edge. Keyboard focus draws a 1.5 pt accent ring.
+- Search field and filters sit above the list inside the list panel. Active
+  filters tint with `ACCENT_SOFT`; `Clear filters` appears as a ghost button
+  with an x icon when search or filters are active.
 
 ## Session details
 
-The pane opens with the session's display name at 20 pt, then its status and
-provider. Fields follow as a two-column list: 144 pt secondary labels, primary
-values. Groups (identity, place, time, tokens, lineage) are separated by 12 pt.
-Use the BRIEF 6.1 field order. Show `n/a` for each missing value, including
-unavailable token fields. Render an actual zero as `0`.
+The field order, labels and values are unchanged from v1 (BRIEF 6.1). The
+pane opens with the display name (Title), then the status pill and a provider
+chip. Fields are grouped under quiet section headings: Session (name, role,
+provider, model, effort, ID, status), Place (working directory, current
+task), Time (start, last activity, duration), Token usage (input, output,
+reasoning) and Lineage (parent session, git branch / worktree). Labels are
+144 pt secondary; values primary, IDs and paths monospace.
 
-1. Session name
-2. Role
-3. Provider
-4. Model
-5. Reasoning effort
-6. Session ID / Thread ID, with **Copy ID** alongside when available
-7. Status, with the colored dot and text label
-8. Working directory
-9. Current task, from available task metadata
-10. Start time, with local date and time
-11. Last activity, with local date and time
-12. Duration, as elapsed time such as `08m 42s`
-13. Token usage
-    - **Input** with cached input as a count and share, for example
-      `20,000 (5,000 cached · 25%)`. The denominator is total input,
-      including cached input. Calculate the share when both counts are known
-      and input is positive. Keep unavailable cached counts or shares as `n/a`.
-    - **Output**
-    - **Reasoning**, when available
-14. Parent session
-15. Git branch / worktree
-
-Copy ID puts the full ID on the clipboard and displays a brief `Copied`
-confirmation. For a Claude session with an ID, show `claude --resume <id>`
-below the fields with a **Copy command** button. The button copies the command
-for use in the user's terminal. For a Codex thread, **Open in Codex** opens
-`codex://threads/<id>` in the Codex desktop app; MAX sends nothing to it.
+- `Copy ID` and `Copy command` are small buttons with a copy icon that switch
+  to a check icon and `Copied` for 1.5 s.
+- `claude --resume <id>` sits in a monospace code box.
+- `Open in Codex` is the one primary button, with an external-link icon.
+- With no selection: an empty state with an icon and `Select a session to
+  view details`.
 
 ## Empty and error states
 
-- Successful scan with zero sessions shows `No sessions found` and the
-  monitored folder in the list. The count strip shows zeros.
-- Active search or filters with zero matches show `No matching sessions`
-  and a **Clear filters** button that resets the query and filters.
-- An unreadable project folder shows `Folder not readable` with its path,
-  `Refresh error` in the header, and `n/a` in the count strip. Polling
-  continues on the regular cadence.
-- With sessions available and no selection, show `Select a session to view
-  details` in the right pane.
+Wording is unchanged from v1: `No sessions found` with the folder path,
+`No matching sessions` with `Clear filters`, `Folder not readable` with its
+path, `Scanning`, `Refresh error`, `Select a session to view details`. Each
+is an empty state with an icon in tertiary color; errors use `FAILED`.
 
 ## Overview
 
-The total session count at 32 pt opens the page. Below it one 8 pt stacked bar
-shows the status mix, one segment per status in its status color with 2 pt
-gaps, followed by a legend of all eleven statuses with their counts (zero
-counts in secondary text). Under that three cards hold Providers, Tasks and
-Tokens (known values only), plus the PLAN.md status table rows marked done
-when the plan yields them. The content is capped at 960 pt wide.
+The total count (Display, monospace digits) opens the page with
+`Total sessions`, inside a glass card that also holds the 10 pt stacked
+status bar (rounded ends, 2 pt gaps) and the legend of all eleven statuses
+with their counts (zero counts tertiary). Below, three glass cards in a row:
+Providers (with the PLAN.md status table card under it when present), Tasks,
+and Tokens (known values only). Each card title has an icon. Content is
+capped at 960 pt.
 
 ## Workspace list
 
-With no folder open, MAX shows the saved workspaces in a centered 640 pt
-column: a 20 pt title and one line of secondary text, then one surface card
-with a 52 pt row per folder (folder name over its full path in 12 pt
-monospace). Clicking a row opens it; a quiet Remove sits on the right. A
-missing folder reads `(missing)` and cannot be opened. Below the card sit the
-primary **Open folder...** button and a secondary **Add folder...** button,
-then the list file path in 12 pt secondary text.
+With no folder open, MAX shows a centered 600 pt column: the app icon, the
+title `Workspaces` and one line of secondary text, then a glass card with a
+52 pt row per folder: folder icon, name (Inter SemiBold) over its full path
+(Monospace, tertiary), and a quiet `Remove` ghost button on the right. A
+missing folder reads `(missing)` and cannot be opened. Hovered rows fade in
+`ROW_HOVER` and show a chevron. Below sit the primary **Open folder...** and
+the secondary **Add folder...**, then the list file path in Small tertiary
+text. With no workspaces, the card is replaced by an empty state.
+
+## Glass levels
+
+- Level 1, implemented: translucent glass panels over an app-painted
+  backdrop, with hairlines, a top highlight and soft shadows. It works on
+  every OpenGL 2 driver and costs a few extra triangles per frame.
+- Level 2, real in-app backdrop blur: not adopted (see PLAN.md Decisions).
+- Level 3, OS window effects (Mica, Acrylic, vibrancy): not adopted (see
+  PLAN.md Decisions).
