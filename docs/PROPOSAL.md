@@ -1,6 +1,6 @@
 # MAX: technology proposal and first findings
 
-Status: approved 2026-12-13 and implemented. This is the original proposal, kept for its reasoning; the current state is in PLAN.md ("After v1") and docs/DESIGN.md. The separate Family Tree view it describes was later merged into the Sessions list.
+Status: approved 2026-12-13 and implemented. This is the original proposal, kept for its reasoning; the current state is in PLAN.md ("After v1") and docs/DESIGN.md. The separate Family Tree view it describes was later merged into the Sessions list. It also predates the self-update branch: the proposal's read-only, local-only stance still holds for monitoring, but MAX now makes one startup update request and downloads only after approval (see README.md, "Privacy and network access").
 
 Evidence comes from two read-only research tasks run on this machine (Windows 11, Claude Code 2.1.346, codex-cli 0.175.0). Their full reports are in `.runtime/tasks/TASK-001/report.md` (session stores) and `.runtime/tasks/TASK-002/report.md` (deep links, tech facts). **Observed** means we saw it on this machine. **Inferred** means it comes from docs or reasoning and still needs a test.
 

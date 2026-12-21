@@ -176,6 +176,11 @@ Done on `collapse-subagents` (2026-12-21, not merged)
 - Search and filters force every group open, so matches always show; the user's own collapse state returns when they are cleared. Collapse state is memory-only. The pure `shown_rows` in `src/ui/explorer.rs` computes the shown rows and counts and is unit tested.
 - Meaningful session names: Claude subagents use `description` and a non-default `agentType` from `agent-<id>.meta.json`; main Claude sessions use the live name, then the transcript's `custom-title`, then `ai-title`; unnamed role-less `codex exec` threads read "codex exec <short id>". Short-id fallbacks stay.
 
+On `self-update` (2026-12-21, not merged)
+- Windows x86-64 self-update: one startup check of the GitHub latest release, an "Update available" menu bar control and a dialog, and a download only after "Update & restart". The exe is verified (minisign signature of `SHA256SUMS.txt`, SHA-256 of the exe, size cap 64 MiB) and swapped by two renames with rollback; the new process confirms its start within 30 s. Details: README.md, docs/RELEASING.md.
+- Release builds make no request until the owner puts the production minisign public key in `RELEASE_PUBLIC_KEY` (`src/update/mod.rs`). OWNER-TODO: create the key and publish the first signed release (docs/RELEASING.md).
+- `release.yml` now checks the tag against the Cargo.toml version, signs `SHA256SUMS.txt` and publishes the release only after all assets are uploaded. It cannot run while Actions is billing-locked, so releases are made locally.
+
 Accepted limitations
 - `resume --last`, unresolved named resumes and ID-less same-folder recency matches may assign the wrong thread because they lack a stable ID.
 - With a good process sample, the one-hour rule for unclaimed threads restores Completed after restart even without evidence of exit.
@@ -195,6 +200,7 @@ Release history
 - v0.1.3 shipped for Windows only on 2026-12-21. It adds collapsible subagent groups, a session list sized to its widest row, and meaningful session names from Claude titles and subagent metadata.
 
 ## Decisions
+- 2026-12-21: The owner approved one network exception: a startup update check against the GitHub releases API and downloads only after explicit approval. Libraries: `ureq` with native-tls (SChannel, OS trust store), `sha2`, `minisign-verify`, `windows-sys`; releases are signed with minisign (Ed25519). The `self_update` crate is not used: it cannot verify a signature on a raw exe and pulls in more crates. The production key is an owner decision; until it is set, release builds make no request.
 - 2026-12-21: GUI redesign keeps egui 0.38 and glow. Glass level 1 (simulated, app-painted) everywhere plus level 3 Windows 11 Mica via `window-vibrancy` 0.8; level 2 in-app blur rejected because `egui_bg_layer` needs egui 0.37. Popups stay opaque. The Running lamp pulse is the only continuous animation.
 - 2026-12-20: New agent workflow. Codex `gpt-6.3-astra` (high) orchestrates only: it confirms each problem, writes a short brief (files, failing test, direction) and delegates implementation to native `gpt-6.2-sol` (medium) coworkers. Astra reviews the diff, runs checks plus a real-data `--dump` comparison against main, then commits and pushes. Reviews default to Sol medium; Astra high only for risky status or persistence logic. Astra does not write production code itself. Reason: the audit run had Astra write everything and delegate only reviews, which cost most of the Codex quota.
 - 2026-12-20: Linux and macOS testing is postponed; Windows is the only verified platform.

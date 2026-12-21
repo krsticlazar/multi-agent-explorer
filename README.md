@@ -31,7 +31,34 @@ An open folder has two tabs:
 
 ## What MAX reads
 
-MAX reads Claude data from `~/.claude`, Codex data from `~/.codex`, and starter metadata from the project's `.runtime/` directory. MAX is read-only: it never writes to the monitored project or agent data, starts, stops, resumes, or messages agents, or makes network requests. It ignores secrets and does not read credential files or `.env` files.
+MAX reads Claude data from `~/.claude`, Codex data from `~/.codex`, and starter metadata from the project's `.runtime/` directory. MAX is read-only: it never writes to the monitored project or agent data, and it never starts, stops, resumes or messages agents. The only request MAX starts on its own is the update check described under [Privacy and network access](#privacy-and-network-access); a download happens only after you approve it. It ignores secrets and does not read credential files or `.env` files.
+
+## Automatic updates
+
+Windows x86-64 only. Other systems never check.
+
+On a normal start MAX checks whether a newer stable release exists. If one has the Windows exe, `SHA256SUMS.txt` and `SHA256SUMS.txt.minisig` as assets, an **Update available** control appears in the menu bar. Pre-releases, drafts, downgrades and releases missing an asset are ignored; MAX jumps straight to the latest release. If the check fails, you are offline, rate limited or already current, nothing is shown and MAX works as before.
+
+The dialog shows the current and latest version, the platform and the download size, with **Later**, **View release notes** and **Update & restart**. Nothing is downloaded before you click **Update & restart**. Then MAX:
+
+1. Downloads the exe to `<exe name>.update-new` next to the running exe (at most 64 MiB).
+2. Verifies the minisign (Ed25519) signature of `SHA256SUMS.txt` against a public key compiled into MAX, then the SHA-256 of the exe against the signed sums and, when GitHub provides one, against the asset digest.
+3. Only after both pass: closes the other MAX windows of the same exe path (a normal close request, never a kill; 15 seconds, otherwise it stops with an error and replaces nothing).
+4. Renames the running exe to `<exe name>.update-old`, moves the new file to the original path and file name (also if you renamed the exe), and starts it with `--updated` and the open workspace folder.
+5. Waits up to 30 seconds for the new process to confirm it started. If it does not, MAX stops that new process and restores the old exe. The new version deletes `<exe name>.update-old` once the old process has exited.
+
+A named mutex per exe path blocks a second update of the same exe and new starts while one runs. A read-only folder gives a clear error. There is no admin elevation, installer, service, scheduled task or helper exe, and nothing else is stored. Windows has no atomic replace for a running exe, so the swap is two renames; the rollback covers a failure between them. MAX does not touch `workspaces.txt`, Claude Code, Codex, terminals or any other process.
+
+Until the project owner sets the signing key (`RELEASE_PUBLIC_KEY` in `src/update/mod.rs`, see [docs/RELEASING.md](docs/RELEASING.md)), release builds do not check for updates and make no request. Debug builds read the environment variables `MAX_UPDATE_SERVER` and `MAX_UPDATE_KEY` for local testing; release builds contain no such override.
+
+## Privacy and network access
+
+- On every normal GUI start, except `--dump` and the start right after an update, MAX makes one HTTPS GET to `https://api.github.com/repos/krsticlazar/multi-agent-explorer/releases/latest` on a background thread, which then ends.
+- There is no token, no polling and no telemetry. No data about agents, workspaces, sessions or files is sent. The headers are `User-Agent: max/<version>` and the usual Accept and API-version headers.
+- GitHub sees your IP address and normal request metadata.
+- A download starts only after you click **Update & restart**.
+- Everything else works offline. The monitoring itself uses no network.
+- HTTPS goes through the Windows certificate store (ureq with native-tls and SChannel). Other libraries used for updates: sha2, minisign-verify and windows-sys.
 
 ## Statuses
 
