@@ -2,11 +2,12 @@ use std::{
     borrow::Cow,
     cmp::Reverse,
     collections::BTreeSet,
+    hash::{DefaultHasher, Hash, Hasher},
     path::Path,
-    time::{Duration, SystemTime},
+    time::SystemTime,
 };
 
-use eframe::egui::{self, Align, Label, Layout, RichText, ScrollArea};
+use eframe::egui::{self, Align, Label, Layout, Margin, RichText, ScrollArea};
 
 use crate::{
     localtime::{self, formatted_time},
@@ -14,7 +15,7 @@ use crate::{
     status::display_status,
 };
 
-use super::{ScanError, status_label, theme, tree};
+use super::{ScanError, fonts, icons, motion, theme, tree, widgets};
 
 const NA: &str = "n/a";
 type Selection = (Provider, String);
@@ -60,47 +61,50 @@ impl Filters {
     }
 
     fn show(&mut self, ui: &mut egui::Ui, sessions: &[Session]) {
-        ui.add(
-            egui::TextEdit::singleline(&mut self.query)
-                .hint_text("Search sessions")
-                .desired_width(f32::INFINITY),
-        );
-        ui.columns(4, |columns| {
-            filter_combo(
-                &mut columns[0],
-                "Status",
-                &mut self.status,
-                sessions
-                    .iter()
-                    .map(|session| display_status(session).label()),
-            );
-            filter_combo(
-                &mut columns[1],
-                "Provider",
-                &mut self.provider,
-                sessions
-                    .iter()
-                    .map(|session| provider_name(session.provider)),
-            );
-            filter_combo(
-                &mut columns[2],
-                "Model",
-                &mut self.model,
-                sessions
-                    .iter()
-                    .filter_map(|session| session.model.as_deref()),
-            );
-            filter_combo(
-                &mut columns[3],
-                "Role",
-                &mut self.role,
-                sessions
-                    .iter()
-                    .filter_map(|session| session.role.as_deref()),
-            );
+        widgets::search_field(ui, &mut self.query, "Search sessions");
+        ui.add_space(theme::S2);
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.x = theme::S2;
+            ui.columns(4, |columns| {
+                filter_combo(
+                    &mut columns[0],
+                    "Status",
+                    &mut self.status,
+                    sessions
+                        .iter()
+                        .map(|session| display_status(session).label()),
+                );
+                filter_combo(
+                    &mut columns[1],
+                    "Provider",
+                    &mut self.provider,
+                    sessions
+                        .iter()
+                        .map(|session| provider_name(session.provider)),
+                );
+                filter_combo(
+                    &mut columns[2],
+                    "Model",
+                    &mut self.model,
+                    sessions
+                        .iter()
+                        .filter_map(|session| session.model.as_deref()),
+                );
+                filter_combo(
+                    &mut columns[3],
+                    "Role",
+                    &mut self.role,
+                    sessions
+                        .iter()
+                        .filter_map(|session| session.role.as_deref()),
+                );
+            });
         });
-        if self.is_active() && ui.button("Clear filters").clicked() {
-            *self = Self::default();
+        if self.is_active() {
+            ui.add_space(theme::S2);
+            if widgets::ghost_button(ui, Some(icons::FILTER_X), "Clear filters").clicked() {
+                *self = Self::default();
+            }
         }
     }
 }
@@ -112,29 +116,34 @@ fn filter_combo<'a>(
     values: impl Iterator<Item = &'a str>,
 ) {
     // The filter name stands in for "All", so the row needs no caption line.
-    egui::ComboBox::from_id_salt(label)
-        .selected_text(match selected.as_deref() {
-            Some(value) => RichText::new(value),
-            None => RichText::new(label).weak(),
-        })
-        .width(ui.available_width())
-        .truncate()
-        .show_ui(ui, |ui| {
-            if ui.selectable_label(selected.is_none(), "All").clicked() {
-                *selected = None;
-            }
-            for value in values
-                .filter(|value| !value.is_empty())
-                .collect::<BTreeSet<_>>()
-            {
-                if ui
-                    .selectable_label(selected.as_deref() == Some(value), value)
-                    .clicked()
-                {
-                    *selected = Some(value.to_owned());
+    ui.scope(|ui| {
+        if selected.is_some() {
+            widgets::tint_active(ui);
+        }
+        egui::ComboBox::from_id_salt(label)
+            .selected_text(match selected.as_deref() {
+                Some(value) => RichText::new(value).color(theme::TEXT_PRIMARY),
+                None => RichText::new(label).color(theme::TEXT_SECONDARY),
+            })
+            .width(ui.available_width())
+            .truncate()
+            .show_ui(ui, |ui| {
+                if ui.selectable_label(selected.is_none(), "All").clicked() {
+                    *selected = None;
                 }
-            }
-        });
+                for value in values
+                    .filter(|value| !value.is_empty())
+                    .collect::<BTreeSet<_>>()
+                {
+                    if ui
+                        .selectable_label(selected.as_deref() == Some(value), value)
+                        .clicked()
+                    {
+                        *selected = Some(value.to_owned());
+                    }
+                }
+            });
+    });
 }
 
 #[derive(Default)]
@@ -164,35 +173,42 @@ pub(super) fn session_list(
     list: &mut List,
 ) {
     list.filters.show(ui, sessions);
-    ui.add_space(f32::from(theme::PANEL));
+    ui.add_space(theme::S3);
+    let root_text = root.to_string_lossy();
     let message = match refresh {
-        Err(ScanError::UnreadableFolder) => Some(("Folder not readable", true)),
-        Err(ScanError::Disconnected) => Some(("Refresh error", false)),
-        Ok(None) => Some(("Scanning", false)),
-        Ok(Some(_)) if sessions.is_empty() => Some(("No sessions found", true)),
+        Err(ScanError::UnreadableFolder) => Some((
+            icons::ALERT,
+            "Folder not readable",
+            Some(root_text.as_ref()),
+        )),
+        Err(ScanError::Disconnected) => Some((icons::ALERT, "Refresh error", None)),
+        Ok(None) => Some((icons::LOADER, "Scanning", None)),
+        Ok(Some(_)) if sessions.is_empty() => {
+            Some((icons::INBOX, "No sessions found", Some(root_text.as_ref())))
+        }
         Ok(Some(_)) => None,
     };
-    if let Some((message, show_path)) = message {
-        ui.label(message);
-        if show_path {
-            ui.label(RichText::new(root.to_string_lossy()).monospace().weak());
-        }
+    if let Some((icon, title, detail)) = message {
+        widgets::empty_state(ui, icon, title, detail);
         return;
     }
 
     let rows = list.rows(sessions);
     if rows.is_empty() {
-        ui.label("No matching sessions");
+        widgets::empty_state(ui, icons::SEARCH, "No matching sessions", None);
         return;
     }
     let now = SystemTime::now();
     let today = localtime::seconds(now, localtime::utc_offset(now)).div_euclid(86_400);
+    // Rows touch, so tree rails run unbroken from one row to the next.
+    ui.spacing_mut().item_spacing.y = 0.0;
     ScrollArea::vertical().id_salt("sessions_scroll").show_rows(
         ui,
-        48.0,
+        theme::ROW_HEIGHT,
         rows.len(),
         |ui, range| {
-            for &(index, depth) in &rows[range] {
+            for position in range {
+                let (index, depth) = rows[position];
                 let session = &sessions[index];
                 let status = display_status(session);
                 let name = display_name(session);
@@ -202,6 +218,7 @@ pub(super) fn session_list(
                     status,
                     &name,
                     depth,
+                    sibling_rails(rows, position),
                     today,
                     session.last_activity.and_then(localtime::utc_offset),
                     is_selected(selected.as_ref(), session),
@@ -211,6 +228,27 @@ pub(super) fn session_list(
             }
         },
     );
+}
+
+/// For the row at `position`, whether each rail column (0 = children of a root) continues
+/// below it: the ancestor at that level, or the row itself for its own level, has a later
+/// sibling. Scans forward only until every level is settled, so it is cheap per visible row.
+fn sibling_rails(rows: &[(usize, usize)], position: usize) -> [bool; 4] {
+    let mut rails = [false; 4];
+    let mut open = rows[position].1.min(4);
+    for &(_, depth) in &rows[position + 1..] {
+        if open == 0 {
+            break;
+        }
+        // The first later row at depth <= level settles that level (and every deeper one).
+        if depth <= open {
+            if depth > 0 {
+                rails[depth - 1] = true;
+            }
+            open = depth.saturating_sub(1);
+        }
+    }
+    rails
 }
 
 /// Filtered sessions as one tree, newest activity first among siblings, with each row's depth.
@@ -242,54 +280,56 @@ fn session_row(
     status: Status,
     name: &str,
     depth: usize,
+    rails: [bool; 4],
     today: i128,
     utc_offset: Option<i64>,
     selected: bool,
 ) -> bool {
-    let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), 48.0));
+    let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), theme::ROW_HEIGHT));
     let id = ui.make_persistent_id((provider_name(session.provider), session.row_key()));
     let response = ui.interact(rect, id, egui::Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, name)
     });
-    let painter = ui.painter();
-    if selected {
-        theme::paint_selection(painter, rect);
-    } else if response.hovered() {
-        painter.rect_filled(rect, theme::RADIUS, theme::HOVER);
-    }
-    if response.has_focus() {
-        painter.rect_stroke(
-            rect,
-            theme::RADIUS,
-            egui::Stroke::new(1.0, theme::TEXT_PRIMARY),
-            egui::StrokeKind::Inside,
-        );
-    }
-    // Children sit under their parent, one 16 pt step per level.
-    let indent = 16.0 * depth.min(4) as f32;
-    let mut inner = rect.shrink2(egui::vec2(12.0, 6.0));
-    inner.min.x += indent;
-    if depth > 0 {
-        let x = inner.min.x - 8.0;
-        painter.line_segment(
-            [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-            egui::Stroke::new(1.0, theme::BORDER),
-        );
-    }
-    let mut row = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(inner));
-    row.spacing_mut().item_spacing.y = 0.0;
-    row.style_mut().interaction.selectable_labels = false;
-    row.allocate_ui_with_layout(
-        egui::vec2(row.available_width(), 20.0),
-        Layout::right_to_left(Align::Center),
-        |ui| {
-            status_tag(ui, status);
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.add(Label::new(name).truncate());
-            });
-        },
+    widgets::row_background(
+        ui,
+        rect.shrink2(egui::vec2(0.0, 1.0)),
+        id,
+        response.hovered(),
+        selected,
+        response.has_focus(),
     );
+    // Children sit under their parent, one 16 pt step per level.
+    let depth = depth.min(4);
+    let x0 = rect.left() + theme::S3;
+    let text_left = x0 + 16.0 * depth as f32;
+    widgets::tree_guides(ui.painter(), rect, depth, 16.0, x0, &rails);
+
+    let mut right = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt((id, "status"))
+            .max_rect(rect.shrink2(egui::vec2(theme::S3, 0.0)))
+            .layout(Layout::right_to_left(Align::Center)),
+    );
+    let pill = widgets::status_pill(&mut right, status);
+    let text_rect = egui::Rect::from_min_max(
+        egui::pos2(text_left, rect.top() + 6.0),
+        egui::pos2(pill.rect.left() - theme::S2, rect.bottom() - 6.0),
+    );
+    let mut row = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt(id)
+            .max_rect(text_rect)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    row.spacing_mut().item_spacing.y = 2.0;
+    row.style_mut().interaction.selectable_labels = false;
+    let name_text = if depth == 0 {
+        RichText::new(name).font(fonts::semibold(theme::BODY))
+    } else {
+        RichText::new(name).size(theme::BODY)
+    };
+    row.add(Label::new(name_text.color(theme::TEXT_PRIMARY)).truncate());
     let metadata = [
         provider_name(session.provider),
         &row_metadata(session, name, today, utc_offset),
@@ -298,7 +338,14 @@ fn session_row(
     .filter(|part| !part.is_empty())
     .collect::<Vec<_>>()
     .join(" · ");
-    row.add(Label::new(RichText::new(metadata).size(12.0).weak()).truncate());
+    row.add(
+        Label::new(
+            RichText::new(metadata)
+                .size(theme::SMALL)
+                .color(theme::TEXT_SECONDARY),
+        )
+        .truncate(),
+    );
     // Re-register after the child labels so the row stays the topmost click target.
     ui.interact(rect, id, egui::Sense::click()).clicked()
 }
@@ -330,31 +377,54 @@ pub(super) fn session_details(
         .iter()
         .find(|session| is_selected(selected, session))
     else {
-        ui.label(RichText::new("Session details").heading());
-        ui.add_space(f32::from(theme::ROW));
-        ui.label(RichText::new("Select a session to view details").weak());
+        widgets::empty_state(ui, icons::POINTER, "Select a session to view details", None);
         return;
     };
-    ui.add(Label::new(RichText::new(display_name(session)).size(theme::TITLE_SIZE)).truncate());
-    ui.add_space(theme::INLINE);
-    ui.horizontal(|ui| {
-        status_label(ui, display_status(session));
-        ui.label(RichText::new(provider_name(session.provider)).weak());
+    let mut key = DefaultHasher::new();
+    (provider_name(session.provider), session.row_key()).hash(&mut key);
+    let opacity = motion::fade(ui.ctx(), ui.scope_id().with("details-fade"), key.finish());
+    ui.scope(|ui| {
+        ui.set_opacity(opacity);
+        ui.add(
+            Label::new(
+                RichText::new(display_name(session))
+                    .font(fonts::semibold(theme::TITLE))
+                    .color(theme::TEXT_PRIMARY),
+            )
+            .truncate(),
+        );
+        ui.add_space(theme::S1);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = theme::S2;
+            widgets::status_pill(ui, display_status(session));
+            egui::Frame::new()
+                .fill(theme::CONTROL)
+                .corner_radius(theme::R_PILL)
+                .inner_margin(Margin::symmetric(theme::M2, 3))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(provider_name(session.provider))
+                            .size(theme::SMALL)
+                            .color(theme::TEXT_SECONDARY),
+                    );
+                });
+        });
+        ui.add_space(theme::S2);
+        ScrollArea::vertical()
+            .id_salt((
+                "details_scroll",
+                provider_name(session.provider),
+                session.row_key(),
+            ))
+            .auto_shrink([false, false])
+            .show(ui, |ui| show_details(ui, session));
     });
-    ui.add_space(theme::SECTION);
-    ScrollArea::vertical()
-        .id_salt((
-            "details_scroll",
-            provider_name(session.provider),
-            session.row_key(),
-        ))
-        .auto_shrink([false, false])
-        .show(ui, |ui| show_details(ui, session));
 }
 
 fn show_details(ui: &mut egui::Ui, session: &Session) {
     let provider = provider_name(session.provider);
     let id = session.provider_id();
+    widgets::section_heading(ui, None, "Session");
     for (label, value) in [
         ("Session name", session.name.as_deref()),
         ("Role", session.role.as_deref()),
@@ -368,22 +438,25 @@ fn show_details(ui: &mut egui::Ui, session: &Session) {
         Provider::Claude => "Session ID",
         Provider::Codex => "Thread ID",
     };
-    detail_row(ui, id_label, |ui| {
-        ui.add(Label::new(RichText::new(id.unwrap_or(NA)).monospace()).wrap());
-        if let Some(id) = id {
-            copy_button(ui, "Copy ID", id);
-        }
+    widgets::property_row(ui, id_label, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            mono(ui, id.unwrap_or(NA));
+            if let Some(id) = id {
+                widgets::copy_button(ui, "Copy ID", id);
+            }
+        });
     });
-    detail_row(ui, "Status", |ui| status_tag(ui, display_status(session)));
-    ui.add_space(theme::SECTION / 2.0);
-    detail_row(ui, "Working directory", |ui| {
-        ui.add(
-            Label::new(RichText::new(present(session.cwd.as_deref()).unwrap_or(NA)).monospace())
-                .wrap(),
-        );
+    widgets::property_row(ui, "Status", |ui| {
+        widgets::status_pill(ui, display_status(session));
+    });
+
+    widgets::section_heading(ui, None, "Place");
+    widgets::property_row(ui, "Working directory", |ui| {
+        mono(ui, present(session.cwd.as_deref()).unwrap_or(NA));
     });
     field(ui, "Current task", session.task_id.as_deref());
-    ui.add_space(theme::SECTION / 2.0);
+
+    widgets::section_heading(ui, None, "Time");
     for (label, time) in [
         ("Start time", session.start),
         ("Last activity", session.last_activity),
@@ -397,9 +470,7 @@ fn show_details(ui: &mut egui::Ui, session: &Session) {
         Some(&formatted_duration(session.start, session.last_activity)),
     );
 
-    ui.add_space(theme::SECTION);
-    ui.label(RichText::new("Token usage").heading());
-    ui.add_space(theme::INLINE);
+    widgets::section_heading(ui, None, "Token usage");
     field(ui, "Input", Some(&input_tokens(&session.tokens)));
     field(ui, "Output", Some(&token_count(session.tokens.output)));
     field(
@@ -408,14 +479,9 @@ fn show_details(ui: &mut egui::Ui, session: &Session) {
         Some(&token_count(session.tokens.reasoning)),
     );
 
-    ui.add_space(theme::SECTION / 2.0);
-    detail_row(ui, "Parent session", |ui| {
-        ui.add(
-            Label::new(
-                RichText::new(present(session.parent_id.as_deref()).unwrap_or(NA)).monospace(),
-            )
-            .wrap(),
-        );
+    widgets::section_heading(ui, None, "Lineage");
+    widgets::property_row(ui, "Parent session", |ui| {
+        mono(ui, present(session.parent_id.as_deref()).unwrap_or(NA));
     });
     field(ui, "Git branch / worktree", session.git_branch.as_deref());
 
@@ -423,13 +489,17 @@ fn show_details(ui: &mut egui::Ui, session: &Session) {
         && session.parent_id.is_none()
         && let Some(id) = id
     {
-        ui.add_space(theme::SECTION);
+        ui.add_space(theme::S4);
         let command = format!("claude --resume {id}");
         // Only offer a shell command for ids that cannot inject anything.
         if id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
             ui.horizontal_wrapped(|ui| {
-                ui.add(Label::new(RichText::new(&command).monospace()).wrap());
-                copy_button(ui, "Copy command", &command);
+                egui::Frame::new()
+                    .fill(theme::CONTROL)
+                    .corner_radius(theme::R_MD)
+                    .inner_margin(Margin::symmetric(theme::M2, 4))
+                    .show(ui, |ui| mono(ui, &command));
+                widgets::copy_button(ui, "Copy command", &command);
             });
         }
     }
@@ -438,9 +508,8 @@ fn show_details(ui: &mut egui::Ui, session: &Session) {
         // Only hand the OS a URL built from an id that cannot inject anything.
         && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
     {
-        ui.add_space(theme::SECTION);
-        if ui
-            .add(theme::primary("Open in Codex"))
+        ui.add_space(theme::S4);
+        if widgets::primary_button(ui, Some(icons::EXTERNAL_LINK), "Open in Codex")
             .on_hover_text("Opens the thread in the Codex desktop app. MAX sends nothing to it.")
             .clicked()
         {
@@ -461,53 +530,15 @@ fn open_url(url: &str) {
     let _ = std::process::Command::new(program).arg(url).spawn();
 }
 
-fn detail_row(ui: &mut egui::Ui, label: &str, show_value: impl FnOnce(&mut egui::Ui)) {
-    ui.horizontal_top(|ui| {
-        ui.allocate_ui(egui::vec2(144.0, 0.0), |ui| {
-            ui.set_min_width(144.0);
-            ui.label(RichText::new(label).weak());
-        });
-        show_value(ui);
-    });
+fn mono(ui: &mut egui::Ui, text: &str) {
+    ui.add(Label::new(RichText::new(text).monospace().color(theme::TEXT_PRIMARY)).wrap());
 }
 
 fn field(ui: &mut egui::Ui, label: &str, value: Option<&str>) {
-    detail_row(ui, label, |ui| {
-        ui.add(Label::new(present(value).unwrap_or(NA)).wrap());
+    widgets::property_row(ui, label, |ui| {
+        let text = present(value).unwrap_or(NA);
+        ui.add(Label::new(RichText::new(text).color(theme::TEXT_PRIMARY)).wrap());
     });
-}
-
-/// Dot and label as one left-to-right unit, so right-to-left rows keep the dot first.
-fn status_tag(ui: &mut egui::Ui, status: Status) {
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let label_width = ui.fonts_mut(|fonts| {
-        fonts
-            .layout_no_wrap(status.label().to_owned(), font, theme::status_color(status))
-            .size()
-            .x
-    });
-    ui.allocate_ui_with_layout(
-        egui::vec2(6.0 + ui.spacing().item_spacing.x + label_width, 20.0),
-        Layout::left_to_right(Align::Center),
-        |ui| status_label(ui, status),
-    );
-}
-
-fn copy_button(ui: &mut egui::Ui, label: &str, value: &str) {
-    let id = ui.make_persistent_id(label);
-    let now = ui.input(|input| input.time);
-    let copied = ui
-        .ctx()
-        .data(|data| data.get_temp::<f64>(id))
-        .is_some_and(|until| now < until);
-    let button = ui.add(
-        egui::Button::new(RichText::new(if copied { "Copied" } else { label }).small()).small(),
-    );
-    if button.clicked() {
-        ui.ctx().copy_text(value.to_owned());
-        ui.ctx().data_mut(|data| data.insert_temp(id, now + 1.5));
-        ui.ctx().request_repaint_after(Duration::from_millis(1500));
-    }
 }
 
 pub(super) fn provider_name(provider: Provider) -> &'static str {
@@ -610,7 +641,7 @@ fn formatted_duration(start: Option<SystemTime>, last_activity: Option<SystemTim
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::UNIX_EPOCH;
+    use std::time::{Duration, UNIX_EPOCH};
 
     fn session() -> Session {
         Session {
@@ -684,8 +715,9 @@ mod tests {
         assert_eq!(list.rows(&rows).as_ptr(), list.rows(&rows).as_ptr());
         egui::__run_test_ui(|ui| {
             ui.set_max_height(480.0);
-            ScrollArea::vertical()
-                .show_rows(ui, 48.0, rows.len(), |_, range| assert!(range.len() <= 12));
+            ScrollArea::vertical().show_rows(ui, theme::ROW_HEIGHT, rows.len(), |_, range| {
+                assert!(range.len() <= 13)
+            });
         });
         list.filters.query = "no match".into();
         assert!(list.rows(&rows).is_empty());
@@ -734,6 +766,22 @@ mod tests {
             ids(&filters),
             [row("solo", 0), row("new", 0), row("old", 0)]
         );
+    }
+
+    #[test]
+    fn sibling_rails_look_ahead_only_as_far_as_needed() {
+        // a(0) b(1) c(2) d(1) e(0): depths of a small tree, indices irrelevant.
+        let rows: Vec<_> = [0, 1, 2, 1, 0].into_iter().enumerate().collect();
+        let rails = |i| sibling_rails(&rows, i);
+        assert_eq!(rails(0), [false; 4]);
+        assert_eq!(rails(1), [true, false, false, false]); // d follows b
+        assert_eq!(rails(2), [true, false, false, false]); // c ends b's group; d follows b
+        let rows: Vec<_> = [0, 1, 2, 1].into_iter().enumerate().collect();
+        assert_eq!(sibling_rails(&rows, 2), [true, false, false, false]);
+        assert_eq!(sibling_rails(&rows, 3), [false; 4]);
+        let rows: Vec<_> = [0, 1, 2, 2].into_iter().enumerate().collect();
+        assert_eq!(sibling_rails(&rows, 2), [false, true, false, false]); // c has a sibling
+        assert_eq!(sibling_rails(&rows, 3), [false; 4]);
     }
 
     #[test]
