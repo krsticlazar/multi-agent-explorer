@@ -822,12 +822,7 @@ fn display_name(session: &Session) -> Cow<'_, str> {
     if session.provider_id().is_none() {
         return session.row_key().into();
     }
-    let end = session
-        .id
-        .char_indices()
-        .nth(8)
-        .map_or(session.id.len(), |(end, _)| end);
-    let short_id = &session.id[..end];
+    let short_id = session.short_id();
     if session.provider == Provider::Claude && session.parent_id.is_some() {
         return format!("Subagent {short_id}").into();
     }

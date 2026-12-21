@@ -82,6 +82,16 @@ impl Session {
         (!self.id.trim().is_empty()).then_some(&self.id)
     }
 
+    /// The first eight characters of the provider ID.
+    pub fn short_id(&self) -> &str {
+        let end = self
+            .id
+            .char_indices()
+            .nth(8)
+            .map_or(self.id.len(), |(end, _)| end);
+        &self.id[..end]
+    }
+
     pub fn row_key(&self) -> &str {
         self.provider_id()
             .or(self.task_id.as_deref())

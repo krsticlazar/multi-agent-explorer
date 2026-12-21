@@ -111,6 +111,11 @@ pub struct ClaudeFile {
     counted_messages: HashMap<String, [Option<u64>; 4]>,
     turn_state: TurnState,
     handed_back: bool,
+    custom_title: Option<String>,
+    ai_title: Option<String>,
+    meta_read: bool,
+    description: Option<String>,
+    agent_type: Option<String>,
 }
 
 impl ClaudeFile {
@@ -196,6 +201,13 @@ impl ClaudeFile {
             Some("system") if row["subtype"].as_str() == Some("turn_duration") => {
                 self.turn_state = TurnState::Done;
             }
+            // `/rename` writes custom-title; Claude Code writes its generated title as ai-title.
+            Some("custom-title") if text(&row["customTitle"]).is_some() => {
+                self.custom_title = text(&row["customTitle"]);
+            }
+            Some("ai-title") if text(&row["aiTitle"]).is_some() => {
+                self.ai_title = text(&row["aiTitle"]);
+            }
             _ => {}
         }
     }
@@ -229,6 +241,26 @@ impl ClaudeFile {
         }
     }
 
+    /// Reads a subagent's `agent-<id>.meta.json` sidecar once it exists.
+    pub fn read_meta(&mut self, home: &Path, path: &Path, source: &Source) {
+        if self.parent_id.is_none() || self.meta_read {
+            return;
+        }
+        let meta = path.with_extension("meta.json");
+        let Some(value) = source
+            .file(home, &meta)
+            .and_then(|_| source.check(fs::read(&meta)))
+            .and_then(|bytes| source.check(serde_json::from_slice::<Value>(&bytes)))
+        else {
+            return;
+        };
+        self.meta_read = true;
+        // Only these allowlisted fields leave the parser.
+        self.description = text(&value["description"]);
+        // The default agent type adds nothing to the name.
+        self.agent_type = text(&value["agentType"]).filter(|kind| kind != "general-purpose");
+    }
+
     pub fn cwd(&self) -> Option<&str> {
         self.cwd.as_deref()
     }
@@ -242,8 +274,13 @@ impl ClaudeFile {
         Some(Session {
             provider: Provider::Claude,
             id: id.clone(),
-            name: None,
-            role: None,
+            name: self
+                .custom_title
+                .as_ref()
+                .or(self.ai_title.as_ref())
+                .or(self.description.as_ref())
+                .cloned(),
+            role: self.agent_type.clone(),
             model: self.model.clone(),
             effort: None,
             cwd: self.cwd.clone(),
@@ -258,6 +295,10 @@ impl ClaudeFile {
             task_state: None,
         })
     }
+}
+
+fn text(value: &Value) -> Option<String> {
+    string(value).filter(|text| !text.trim().is_empty())
 }
 
 fn content_blocks(message: &Value) -> impl Iterator<Item = &Value> {
@@ -473,6 +514,44 @@ mod tests {
             session.last_activity,
             Some(UNIX_EPOCH + Duration::from_secs(1_709_164_801))
         );
+    }
+
+    #[test]
+    fn explicit_rename_beats_generated_title() {
+        let mut file = ClaudeFile::new(Path::new("main.jsonl"));
+        file.feed(r#"{"sessionId":"main","type":"ai-title","aiTitle":"Generated"}"#);
+        assert_eq!(file.session().unwrap().name.as_deref(), Some("Generated"));
+        file.feed(r#"{"type":"custom-title","customTitle":"Renamed"}"#);
+        file.feed(r#"{"type":"ai-title","aiTitle":"Regenerated"}"#);
+        file.feed(r#"{"type":"custom-title","customTitle":""}"#);
+        assert_eq!(file.session().unwrap().name.as_deref(), Some("Renamed"));
+    }
+
+    #[test]
+    fn subagent_meta_is_read_only_for_subagents_and_only_allowlisted_fields() {
+        let home = env::temp_dir().join(format!("max-meta-{}", std::process::id()));
+        let path = home.join("p/subagents/agent-a.jsonl");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            path.with_extension("meta.json"),
+            r#"{"description":"Synthetic task","agentType":"Plan","toolUseId":"SECRET-DO-NOT-SHOW"}"#,
+        )
+        .unwrap();
+        let source = Source::default();
+        let mut main = ClaudeFile::new(&home.join("p.jsonl"));
+        main.read_meta(&home, &path, &source);
+        main.feed(r#"{"sessionId":"p"}"#);
+        assert_eq!(main.session().unwrap().name, None);
+
+        let mut file = ClaudeFile::new(&path);
+        file.read_meta(&home, &path, &source);
+        file.feed(r#"{"sessionId":"p","agentId":"a"}"#);
+        let session = file.session().unwrap();
+        assert_eq!(session.name.as_deref(), Some("Synthetic task"));
+        assert_eq!(session.role.as_deref(), Some("Plan"));
+        assert!(!format!("{session:?}").contains("SECRET-DO-NOT-SHOW"));
+        assert!(!source.failed());
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

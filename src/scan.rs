@@ -130,6 +130,9 @@ impl Tail {
         }
         self.modified = metadata.modified().ok();
         if metadata.len() > self.offset && self.polled != self.continuity.stamp {
+            if let Transcript::Claude(file) = &mut self.transcript {
+                file.read_meta(home, path, &self.read);
+            }
             self.read.check(tail_lines(path, &mut self.offset, |line| {
                 let cwd = match &mut self.transcript {
                     Transcript::Claude(file) => {
@@ -306,6 +309,7 @@ impl Scanner {
         let mut pending = Vec::new();
         let mut codex = HashMap::new();
         let mut cli = HashSet::new();
+        let mut exec = HashSet::new();
         let mut attempts = HashMap::new();
         for (path, tail) in &mut self.files {
             let (home, source) = match tail.transcript {
@@ -343,8 +347,10 @@ impl Scanner {
                         session.name.get_or_insert_with(|| name.clone());
                     }
                     if let Transcript::Codex(file) = &tail.transcript {
-                        if file.kind() == Some("cli") {
-                            cli.insert(session.id.clone());
+                        match file.kind() {
+                            Some("cli") => _ = cli.insert(session.id.clone()),
+                            Some("exec") => _ = exec.insert(session.id.clone()),
+                            _ => {}
                         }
                         attempts.insert(session.id.clone(), &file.attempt);
                     }
@@ -380,7 +386,10 @@ impl Scanner {
                 turn_state: TurnState::Unknown,
                 task_state: None,
             });
-            session.name.clone_from(&record.name);
+            // Claude Code's live name is a /rename or its own current title.
+            if record.name.is_some() {
+                session.name.clone_from(&record.name);
+            }
             if session.proc_state == ProcState::Alive
                 && session.turn_state == TurnState::Unknown
                 && record.status.as_deref() == Some("idle")
@@ -405,6 +414,10 @@ impl Scanner {
             merge_task(&mut codex, task, attempt);
         }
         for session in codex.values_mut() {
+            // `codex exec` runs have no thread name; label them by origin.
+            if session.name.is_none() && session.role.is_none() && exec.contains(&session.id) {
+                session.name = Some(format!("codex exec {}", session.short_id()));
+            }
             session.proc_state = processes.codex_state(
                 &mut self.tracking,
                 session.row_key(),
@@ -803,6 +816,92 @@ mod tests {
 
     fn fixture_roots() -> HashSet<PathBuf> {
         HashSet::from([PathBuf::from(r"C:\proj\demo")])
+    }
+
+    #[test]
+    fn tick_names_sessions_from_title_and_agent_metadata() {
+        use serde_json::json;
+
+        let home = std::env::temp_dir().join(format!("max-names-{}", std::process::id()));
+        let project = home.join("project");
+        let sessions = home.join("claude/projects/p");
+        let subagents = sessions.join("main/subagents");
+        let day = home.join("codex/sessions/2026/01/01");
+        for path in [&project, &subagents, &day] {
+            fs::create_dir_all(path).unwrap();
+        }
+        let cwd = project.to_str().unwrap();
+        let row = |extra: serde_json::Value| {
+            let mut row = json!({"sessionId": "main", "cwd": cwd});
+            row.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            row.to_string()
+        };
+        let lines = [
+            row(json!({"type": "ai-title", "aiTitle": "Generated title"})),
+            row(json!({"type": "custom-title", "customTitle": " "})),
+        ];
+        fs::write(sessions.join("main.jsonl"), lines.join("\n") + "\n").unwrap();
+        for (id, meta) in [
+            (
+                "typed",
+                Some(json!({"description": "Synthetic task", "agentType": "Explore"})),
+            ),
+            (
+                "default",
+                Some(json!({"description": "Other task", "agentType": "general-purpose"})),
+            ),
+            ("bare", None),
+        ] {
+            let line = json!({"sessionId": "main", "agentId": id, "cwd": cwd});
+            fs::write(
+                subagents.join(format!("agent-{id}.jsonl")),
+                format!("{line}\n"),
+            )
+            .unwrap();
+            if let Some(meta) = meta {
+                fs::write(
+                    subagents.join(format!("agent-{id}.meta.json")),
+                    meta.to_string(),
+                )
+                .unwrap();
+            }
+        }
+        for (id, source) in [("exec1234-5678", "exec"), ("cli12345-6789", "cli")] {
+            let meta = json!({"timestamp": "2026-01-01T00:00:00Z", "type": "session_meta",
+                "payload": {"id": id, "cwd": cwd, "source": source}});
+            fs::write(
+                day.join(format!("rollout-2026-01-01T00-00-00-{id}.jsonl")),
+                format!("{meta}\n"),
+            )
+            .unwrap();
+        }
+        let mut scanner = Scanner::with_homes(
+            &project,
+            Some(home.join("claude")),
+            Some(home.join("codex")),
+        );
+        scanner.test_inputs = Some(TestInputs {
+            monotonic: Instant::now(),
+            wall: SystemTime::now(),
+            roots: HashSet::from([project.clone()]),
+            sampled: true,
+            cwds: Vec::new(),
+        });
+        let rows = scanner.tick();
+        let named = |id: &str| {
+            let row = rows.iter().find(|row| row.id == id).unwrap();
+            (row.name.as_deref(), row.role.as_deref())
+        };
+        assert_eq!(named("main"), (Some("Generated title"), None));
+        assert_eq!(named("typed"), (Some("Synthetic task"), Some("Explore")));
+        assert_eq!(named("default"), (Some("Other task"), None));
+        assert_eq!(named("bare"), (None, None));
+        assert_eq!(named("exec1234-5678"), (Some("codex exec exec1234"), None));
+        assert_eq!(named("cli12345-6789"), (None, None));
+        assert!(scanner.errors.is_empty());
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
