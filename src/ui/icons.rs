@@ -43,6 +43,7 @@ pub const TIMER: &str = "\u{e1e0}"; // timer
 pub const NETWORK: &str = "\u{e125}"; // network
 pub const FILTER_X: &str = "\u{e3b5}"; // filter-x
 pub const CIRCLE_DOT: &str = "\u{e345}"; // circle-dot
+pub const UPDATE: &str = "\u{e078}"; // circle-arrow-down
 
 #[cfg(test)]
 mod tests {
@@ -89,6 +90,7 @@ mod tests {
             NETWORK,
             FILTER_X,
             CIRCLE_DOT,
+            UPDATE,
         ] {
             let mut chars = icon.chars();
             let c = chars.next().unwrap();
