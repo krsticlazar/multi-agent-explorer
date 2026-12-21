@@ -211,7 +211,7 @@ impl Launcher {
         if self.workspaces.is_empty() {
             widgets::empty_state(
                 ui,
-                icons::FOLDER_OPEN,
+                icons::FOLDER,
                 "No workspaces yet",
                 Some("Open a project folder to start monitoring it."),
             );

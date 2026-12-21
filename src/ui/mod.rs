@@ -155,35 +155,37 @@ impl App {
         } else {
             ("Scanning", theme::TEXT_TERTIARY)
         };
-        egui::Frame::new()
-            .fill(theme::CONTROL)
-            .stroke(egui::Stroke::new(1.0, theme::CONTROL_STROKE))
-            .corner_radius(theme::R_PILL)
-            .inner_margin(egui::Margin::symmetric(theme::M3, 3))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = theme::S2;
-                    // No pulse: a pulsing header would repaint forever.
-                    widgets::lamp(ui, color);
-                    ui.label(RichText::new(text).color(color));
-                    if let Some(time) = self.last_refresh {
-                        let clock = |time| {
-                            let offset = localtime::utc_offset(time);
-                            localtime::clock(localtime::seconds(time, offset), offset)
-                        };
-                        // The UI repaints every second, so the current time ticks; the scan time is on hover.
-                        ui.label(
-                            RichText::new(clock(SystemTime::now()))
-                                .monospace()
-                                .color(theme::TEXT_SECONDARY),
-                        )
-                        .on_hover_text(format!("Last refresh {}", clock(time)));
-                    }
+        right_aligned(ui, "pill", |ui| {
+            egui::Frame::new()
+                .fill(theme::CONTROL)
+                .stroke(egui::Stroke::new(1.0, theme::CONTROL_STROKE))
+                .corner_radius(theme::R_PILL)
+                .inner_margin(egui::Margin::symmetric(theme::M3, 3))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = theme::S2;
+                        // No pulse: a pulsing header would repaint forever.
+                        widgets::lamp(ui, color);
+                        ui.label(RichText::new(text).color(color));
+                        if let Some(time) = self.last_refresh {
+                            let clock = |time| {
+                                let offset = localtime::utc_offset(time);
+                                localtime::clock(localtime::seconds(time, offset), offset)
+                            };
+                            // The UI repaints every second, so the current time ticks; the scan time is on hover.
+                            ui.label(
+                                RichText::new(clock(SystemTime::now()))
+                                    .monospace()
+                                    .color(theme::TEXT_SECONDARY),
+                            )
+                            .on_hover_text(format!("Last refresh {}", clock(time)));
+                        }
+                    });
                 });
-            });
+        });
     }
 
-    /// Right-to-left: the caller lays these out from the right edge.
+    /// Right-to-left parent: the strip sits flush right.
     fn counts(&self, ui: &mut egui::Ui) {
         let mut counts = [0; 3];
         for session in &self.sessions {
@@ -203,24 +205,26 @@ impl App {
         };
         // Beside the tabs, the full strip needs about 430 pt; below that keep lamps and values.
         let compact = ui.available_width() < 440.0;
-        for (status, value) in [Status::Completed, Status::Idle, Status::Running]
-            .into_iter()
-            .zip(counts.into_iter().rev())
-        {
-            let label = status.label();
-            ui.scope(|ui| {
-                widgets::stat(
-                    ui,
-                    Some(theme::status_color(status)),
-                    &count(value),
-                    if compact { "" } else { label },
-                );
-            })
-            .response
-            .on_hover_text(label);
-            ui.add_space(theme::S2);
-        }
-        widgets::stat(ui, None, &count(self.sessions.len()), "Sessions");
+        right_aligned(ui, "counts", |ui| {
+            ui.spacing_mut().item_spacing.x = theme::S3;
+            widgets::stat(ui, None, &count(self.sessions.len()), "sessions");
+            for (status, value) in [Status::Running, Status::Idle, Status::Completed]
+                .into_iter()
+                .zip(counts)
+            {
+                let label = status.label();
+                ui.scope(|ui| {
+                    widgets::stat(
+                        ui,
+                        Some(theme::status_color(status)),
+                        &count(value),
+                        if compact { "" } else { label },
+                    );
+                })
+                .response
+                .on_hover_text(label);
+            }
+        });
     }
 }
 
@@ -255,6 +259,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let transparent = egui::Frame::NONE;
         Panel::top("header")
+            .show_separator_line(false)
             .frame(transparent.inner_margin(egui::Margin {
                 left: theme::M4,
                 right: theme::M4,
@@ -263,6 +268,7 @@ impl eframe::App for App {
             }))
             .show(ui, |ui| self.header(ui));
         Panel::bottom("footer")
+            .show_separator_line(false)
             .frame(transparent.inner_margin(egui::Margin::symmetric(theme::M4, theme::M2)))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -302,6 +308,7 @@ impl eframe::App for App {
         let list_width = (ui.available_width() * 0.45).max(456.0);
         let half_gap = theme::M3 / 2;
         Panel::left("session_list")
+            .show_separator_line(false)
             .exact_size(list_width)
             .frame(transparent.inner_margin(egui::Margin {
                 left: theme::M4,
@@ -338,6 +345,34 @@ impl eframe::App for App {
                 });
             });
     }
+}
+
+/// Lays `add` out left-to-right flush with the right edge of a right-to-left parent, using the
+/// width measured last frame (the first frame draws it once at zero width and repaints).
+fn right_aligned<R>(
+    ui: &mut egui::Ui,
+    salt: &str,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let id = ui.make_persistent_id(salt);
+    let width = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
+    let free = ui.available_rect_before_wrap();
+    let rect = egui::Rect::from_min_size(
+        egui::pos2(free.right() - width, free.top()),
+        egui::vec2(width, free.height()),
+    );
+    let out = ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(Layout::left_to_right(Align::Center)),
+        add,
+    );
+    let measured = out.response.rect.width();
+    if (measured - width).abs() > 0.5 {
+        ui.data_mut(|d| d.insert_temp(id, measured));
+        ui.request_repaint();
+    }
+    out
 }
 
 fn dot(ui: &mut egui::Ui, color: egui::Color32) {
