@@ -1,5 +1,8 @@
 mod explorer;
+mod fonts;
+mod icons;
 mod launcher;
+mod motion;
 mod overview;
 mod theme;
 mod tree;
