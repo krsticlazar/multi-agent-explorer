@@ -8,8 +8,6 @@
 //! - `install()` blocking, on a short-lived thread; `Ok(())` means the new version runs and has
 //!   confirmed its start, so the caller must close this process's window now.
 #![cfg_attr(not(windows), allow(dead_code))]
-// TEMP(skeleton): removed at integration once the UI calls check and install.
-#![allow(dead_code)]
 
 #[cfg(windows)]
 pub mod windows;
