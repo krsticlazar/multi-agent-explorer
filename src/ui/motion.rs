@@ -1,6 +1,3 @@
-// Screens adopt these in the follow-up screen tasks; remove once all are used.
-#![allow(dead_code)]
-
 use std::time::Duration;
 
 use eframe::egui::{self, Id, emath::easing};
@@ -26,9 +23,27 @@ pub fn select(ctx: &egui::Context, id: Id, on: bool) -> f32 {
     ctx.animate_bool_with_time_and_easing(id, on, SELECT, easing::cubic_out)
 }
 
-/// Linear glide towards `target` over `secs`.
+/// Value `t` seconds into a cubic in-out glide from `from` to `to` lasting `secs`.
+fn eased(from: f32, to: f32, t: f32, secs: f32) -> f32 {
+    from + (to - from) * easing::cubic_in_out((t / secs).clamp(0.0, 1.0))
+}
+
+/// Cubic in-out glide towards `target` over `secs`; a new target restarts from the current value.
 pub fn value(ctx: &egui::Context, id: Id, target: f32, secs: f32) -> f32 {
-    ctx.animate_value_with_time(id, target, secs)
+    let now = ctx.input(|i| i.time);
+    let (mut from, mut to, mut start) = ctx
+        .data(|d| d.get_temp::<(f32, f32, f64)>(id))
+        .unwrap_or((target, target, now));
+    if to != target {
+        from = eased(from, to, (now - start) as f32, secs);
+        (to, start) = (target, now);
+    }
+    ctx.data_mut(|d| d.insert_temp(id, (from, to, start)));
+    let t = (now - start) as f32;
+    if t < secs {
+        ctx.request_repaint();
+    }
+    eased(from, to, t, secs)
 }
 
 /// Opacity 0..1 that restarts at 0 whenever `key` changes.
@@ -51,4 +66,17 @@ pub fn pulse(ctx: &egui::Context) -> f32 {
     ctx.request_repaint_after(Duration::from_millis(66));
     let phase = ctx.input(|i| i.time) as f32 / PULSE_PERIOD;
     0.5 - 0.5 * (phase * std::f32::consts::TAU).cos()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::eased;
+
+    #[test]
+    fn eased_hits_both_ends_and_the_midpoint() {
+        assert_eq!(eased(10.0, 20.0, 0.0, 0.2), 10.0);
+        assert_eq!(eased(10.0, 20.0, 0.5, 0.2), 20.0);
+        assert!((eased(10.0, 20.0, 0.1, 0.2) - 15.0).abs() < 1e-4);
+        assert!(eased(0.0, 1.0, 0.05, 0.2) < 0.25, "starts slowly");
+    }
 }

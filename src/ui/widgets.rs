@@ -1,6 +1,3 @@
-// Screens adopt these in the follow-up screen tasks; remove once all are used.
-#![allow(dead_code)]
-
 //! Components of the design system (docs/DESIGN.md). Colors and sizes come from `theme`,
 //! timings from `motion`. Every animated part keys its state on the response id.
 
@@ -35,7 +32,7 @@ fn paint_parts(painter: &Painter, rect: Rect, parts: &[&Arc<Galley>], gap: f32, 
     }
 }
 
-fn focus_ring(painter: &Painter, rect: Rect, radius: egui::CornerRadius) {
+pub fn focus_ring(painter: &Painter, rect: Rect, radius: egui::CornerRadius) {
     painter.rect_stroke(
         rect.expand(1.0),
         radius,
@@ -194,18 +191,6 @@ pub fn ghost_button(ui: &mut Ui, icon: Option<&str>, text: &str) -> Response {
     control(ui, Kind::Ghost, icon, text, text, None)
 }
 
-pub fn icon_button(ui: &mut Ui, icon: &str, label: &str) -> Response {
-    control(
-        ui,
-        Kind::Ghost,
-        Some(icon),
-        "",
-        label,
-        Some(Vec2::splat(26.0)),
-    )
-    .on_hover_text(label)
-}
-
 pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str) -> Response {
     let response = ui.add(
         egui::TextEdit::singleline(text)
@@ -298,7 +283,8 @@ pub fn status_text(ui: &mut Ui, status: Status) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = theme::S1;
         let color = theme::status_color(status);
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+        // Wide enough for the pulse ring, and the same for every status.
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
         let pulse = ui
             .is_rect_visible(rect)
             .then(|| status_pulse(ui, status))
@@ -432,14 +418,47 @@ pub fn section_heading(ui: &mut Ui, icon: Option<&str>, text: &str) {
     ui.add_space(theme::S1);
 }
 
+/// Space above `content` so that it sits centered in a `line` tall first line.
+fn center_pad(ui: &mut Ui, line: f32, content: f32) {
+    let saved = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
+    ui.add_space(((line - content) / 2.0).max(0.0));
+    ui.spacing_mut().item_spacing.y = saved;
+}
+
+/// A label and its value. One-line values are centered with the label in a `LINE` tall row; a
+/// taller (wrapped) value keeps the label beside its first line. The value height is remembered
+/// from the previous frame, so a changed row settles one frame later.
 pub fn property_row(ui: &mut Ui, label: &str, add_value: impl FnOnce(&mut Ui)) {
+    const LINE: f32 = 24.0;
+    const LABEL: f32 = 144.0;
+    let key = ui.scope_id().with(("property_row", label));
+    let known = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(LINE);
+    let tall = known > LINE + 6.0; // more than one line (a button row is a little over LINE)
+    let label_height = ui.text_style_height(&egui::TextStyle::Body);
+    let mut measured = known;
     ui.horizontal_top(|ui| {
-        ui.allocate_ui_with_layout(vec2(144.0, 0.0), Layout::top_down(Align::Min), |ui| {
-            ui.set_width(144.0);
+        ui.allocate_ui_with_layout(vec2(LABEL, 0.0), Layout::top_down(Align::Min), |ui| {
+            ui.set_width(LABEL);
+            if !tall {
+                center_pad(ui, LINE.max(known), label_height);
+            }
             ui.label(RichText::new(label).color(theme::TEXT_SECONDARY));
         });
-        ui.vertical(add_value);
+        let value = ui.vertical(|ui| {
+            let top = ui.cursor().top();
+            if !tall {
+                center_pad(ui, LINE, known);
+            }
+            let pad = ui.cursor().top() - top;
+            add_value(ui);
+            pad
+        });
+        measured = value.response.rect.height() - value.inner;
     });
+    if (measured - known).abs() > 0.5 {
+        ui.data_mut(|d| d.insert_temp(key, measured));
+        ui.ctx().request_repaint();
+    }
 }
 
 pub fn empty_state(ui: &mut Ui, icon: &str, title: &str, detail: Option<&str>) {

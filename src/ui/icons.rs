@@ -1,4 +1,4 @@
-// Screens adopt these in the follow-up screen tasks; remove once all are used.
+// The constants mirror the bundled glyph subset, so some are not used yet.
 #![allow(dead_code)]
 
 //! Lucide icon constants. Codepoints come from lucide-static 1.94.0 `font/info.json`;

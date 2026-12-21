@@ -120,7 +120,7 @@ fn filter_combo<'a>(
         if selected.is_some() {
             widgets::tint_active(ui);
         }
-        egui::ComboBox::from_id_salt(label)
+        let combo = egui::ComboBox::from_id_salt(label)
             .selected_text(match selected.as_deref() {
                 Some(value) => RichText::new(value).color(theme::TEXT_PRIMARY),
                 None => RichText::new(label).color(theme::TEXT_SECONDARY),
@@ -143,6 +143,9 @@ fn filter_combo<'a>(
                     }
                 }
             });
+        if combo.response.has_focus() {
+            widgets::focus_ring(ui.painter(), combo.response.rect, theme::R_MD);
+        }
     });
 }
 

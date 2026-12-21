@@ -1,6 +1,3 @@
-// Screens adopt these in the follow-up screen tasks; remove once all are used.
-#![allow(dead_code)]
-
 //! Design tokens and the egui style. The values are specified in docs/DESIGN.md.
 
 use eframe::egui::{
@@ -54,14 +51,12 @@ pub const S2: f32 = 8.0;
 pub const S3: f32 = 12.0;
 pub const S4: f32 = 16.0;
 pub const S6: f32 = 24.0;
-pub const S8: f32 = 32.0;
 pub const M2: i8 = 8;
 pub const M3: i8 = 12;
 pub const M4: i8 = 16;
 pub const CONTROL_HEIGHT: f32 = 30.0;
 pub const ROW_HEIGHT: f32 = 44.0;
 
-pub const R_XS: CornerRadius = CornerRadius::same(4);
 pub const R_SM: CornerRadius = CornerRadius::same(6);
 pub const R_MD: CornerRadius = CornerRadius::same(8);
 pub const R_LG: CornerRadius = CornerRadius::same(12);
@@ -109,45 +104,6 @@ pub fn status_color(status: Status) -> Color32 {
 pub fn status_tint(status: Status) -> Color32 {
     let [r, g, b, _] = status_color(status).to_array();
     Color32::from_rgba_unmultiplied(r, g, b, 31)
-}
-
-// Legacy names, removed once every screen uses the new tokens.
-pub const BACKGROUND: Color32 = CANVAS;
-// GLASS, ROW_HOVER, ACCENT_SOFT, GLASS_STROKE and CONTROL_STROKE_HOVER over GLASS over CANVAS.
-pub const SURFACE: Color32 = Color32::from_rgb(24, 24, 27);
-pub const HOVER: Color32 = Color32::from_rgb(34, 34, 37);
-pub const SELECTED: Color32 = Color32::from_rgb(41, 43, 59);
-pub const BORDER: Color32 = Color32::from_rgb(40, 40, 43);
-pub const LINE: Color32 = Color32::from_rgb(60, 60, 63);
-pub const INLINE: f32 = S1;
-pub const ROW: i8 = M2;
-pub const PANEL: i8 = M4;
-pub const SECTION: f32 = S6;
-pub const TITLE_SIZE: f32 = TITLE;
-pub const RADIUS: CornerRadius = R_SM;
-pub const OUTLINE: Stroke = Stroke {
-    width: 1.0,
-    color: BORDER,
-};
-
-/// Selected rows and cards: soft accent fill plus a 2 pt accent bar on the left edge.
-pub fn paint_selection(painter: &egui::Painter, rect: egui::Rect) {
-    painter.rect_filled(rect, R_SM, ACCENT_SOFT);
-    painter.rect_filled(
-        egui::Rect::from_min_size(
-            rect.min + egui::vec2(0.0, 8.0),
-            egui::vec2(2.0, rect.height() - 16.0),
-        ),
-        CornerRadius::same(1),
-        ACCENT,
-    );
-}
-
-/// The one filled button: accent fill with dark text, for the main action of a screen.
-pub fn primary(text: &str) -> egui::Button<'_> {
-    egui::Button::new(egui::RichText::new(text).color(ON_ACCENT))
-        .fill(ACCENT)
-        .stroke(Stroke::NONE)
 }
 
 pub fn apply(ctx: &egui::Context) {

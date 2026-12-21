@@ -160,8 +160,10 @@ impl App {
                 .fill(theme::CONTROL)
                 .stroke(egui::Stroke::new(1.0, theme::CONTROL_STROKE))
                 .corner_radius(theme::R_PILL)
-                .inner_margin(egui::Margin::symmetric(theme::M3, 3))
+                .inner_margin(egui::Margin::symmetric(theme::M3, 0))
                 .show(ui, |ui| {
+                    // The 1 pt stroke sits outside the margin: the capsule is CONTROL_HEIGHT tall.
+                    ui.spacing_mut().interact_size.y = theme::CONTROL_HEIGHT - 2.0;
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = theme::S2;
                         // No pulse: a pulsing header would repaint forever.

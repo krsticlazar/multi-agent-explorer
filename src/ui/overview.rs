@@ -117,13 +117,15 @@ fn hero(ui: &mut egui::Ui, total: usize, statuses: &[Status]) {
         let columns = if ui.available_width() < 560.0 { 2 } else { 4 };
         let cell = (ui.available_width() / columns as f32).floor();
         for (statuses, counts) in STATUSES.chunks(columns).zip(counts.chunks(columns)) {
-            ui.horizontal(|ui| {
+            ui.horizontal_top(|ui| {
                 for (&status, &count) in statuses.iter().zip(counts) {
                     ui.allocate_ui_with_layout(
                         egui::vec2(cell - ui.spacing().item_spacing.x, 24.0),
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
                             ui.set_min_width(ui.available_width());
+                            // Keep the cell as tall as the others: the default row is 30 pt.
+                            ui.spacing_mut().interact_size.y = 24.0;
                             widgets::status_text(ui, status);
                             let color = if count == 0 {
                                 theme::TEXT_TERTIARY
