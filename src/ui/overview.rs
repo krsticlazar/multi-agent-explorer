@@ -10,7 +10,7 @@ use crate::{
 
 use super::{
     explorer::{provider_name, token_count},
-    status_label, theme,
+    fonts, icons, theme, widgets,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -63,68 +63,80 @@ const STATUSES: [Status; 11] = [
     Status::Unknown,
 ];
 
-/// A quiet card: surface fill, hairline, a weak title and label/value lines.
-fn card(ui: &mut egui::Ui, title: &str, lines: &[(&str, String)]) {
-    egui::Frame::new()
-        .fill(theme::SURFACE)
-        .stroke(theme::OUTLINE)
-        .corner_radius(8)
-        .inner_margin(theme::PANEL)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(RichText::new(title).weak());
-            ui.add_space(f32::from(theme::ROW));
-            for (label, value) in lines {
-                ui.horizontal(|ui| {
-                    ui.label(*label);
+/// A glass card: icon heading, then label/value lines at a comfortable 28 pt height.
+fn card(ui: &mut egui::Ui, icon: &str, title: &str, lines: &[(&str, String)]) {
+    widgets::glass(ui, theme::M4, |ui| {
+        ui.set_width(ui.available_width());
+        widgets::section_heading(ui, Some(icon), title);
+        for (label, value) in lines {
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 28.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.label(RichText::new(*label).color(theme::TEXT_SECONDARY));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new(value).monospace());
+                        ui.label(RichText::new(value).monospace().color(theme::TEXT_PRIMARY));
                     });
-                });
-            }
-        });
+                },
+            );
+        }
+    });
 }
 
-/// The status mix as one stacked bar, then a legend with every status and its count.
-fn status_mix(ui: &mut egui::Ui, statuses: &[Status]) {
-    let (rect, _) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 8.0), egui::Sense::hover());
-    let painter = ui.painter();
-    painter.rect_filled(rect, 4, theme::SELECTED);
-    let mut x = rect.left();
-    for status in STATUSES {
-        let count = statuses.iter().filter(|s| **s == status).count();
-        if count == 0 {
-            continue;
-        }
-        let width = rect.width() * count as f32 / statuses.len() as f32;
-        // A 2 pt gap keeps neighbouring segments apart.
-        let segment = egui::Rect::from_min_max(
-            egui::pos2(x, rect.top()),
-            egui::pos2((x + width - 2.0).max(x + 1.0), rect.bottom()),
-        );
-        painter.rect_filled(segment, 2, theme::status_color(status));
-        x += width;
-    }
-    ui.add_space(f32::from(theme::PANEL));
-    let column = (ui.available_width() / 4.0).floor();
-    for chunk in STATUSES.chunks(4) {
+/// The hero: total, the status mix as one stacked bar, then a legend of every status with its count.
+fn hero(ui: &mut egui::Ui, total: usize, statuses: &[Status]) {
+    widgets::glass(ui, theme::M4, |ui| {
+        ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            for &status in chunk {
-                let count = statuses.iter().filter(|s| **s == status).count();
-                ui.allocate_ui_with_layout(
-                    egui::vec2(column - ui.spacing().item_spacing.x, 24.0),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        ui.set_min_width(ui.available_width());
-                        status_label(ui, status);
-                        let text = RichText::new(count.to_string()).monospace();
-                        ui.label(if count == 0 { text.weak() } else { text });
-                    },
-                );
-            }
+            ui.label(
+                RichText::new(total.to_string())
+                    .font(fonts::semibold(theme::DISPLAY))
+                    .color(theme::TEXT_PRIMARY),
+            );
+            ui.label(RichText::new("Total sessions").color(theme::TEXT_SECONDARY));
         });
-    }
+        ui.add_space(theme::S3);
+        let (rect, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 10.0), egui::Sense::hover());
+        let counts: Vec<usize> = STATUSES
+            .iter()
+            .map(|status| statuses.iter().filter(|s| *s == status).count())
+            .collect();
+        let segments: Vec<_> = STATUSES
+            .iter()
+            .zip(&counts)
+            .map(|(&status, &count)| {
+                (
+                    count as f32 / total.max(1) as f32,
+                    theme::status_color(status),
+                )
+            })
+            .collect();
+        widgets::paint_bar(ui.painter(), rect, &segments);
+        ui.add_space(theme::S3);
+        let columns = if ui.available_width() < 560.0 { 2 } else { 4 };
+        let cell = (ui.available_width() / columns as f32).floor();
+        for (statuses, counts) in STATUSES.chunks(columns).zip(counts.chunks(columns)) {
+            ui.horizontal(|ui| {
+                for (&status, &count) in statuses.iter().zip(counts) {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(cell - ui.spacing().item_spacing.x, 24.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.set_min_width(ui.available_width());
+                            widgets::status_text(ui, status);
+                            let color = if count == 0 {
+                                theme::TEXT_TERTIARY
+                            } else {
+                                theme::TEXT_PRIMARY
+                            };
+                            ui.label(RichText::new(count.to_string()).monospace().color(color));
+                        },
+                    );
+                }
+            });
+        }
+    });
 }
 
 pub(super) fn overview(ui: &mut egui::Ui, sessions: &[Session], plan: Option<&PlanProgress>) {
@@ -134,14 +146,9 @@ pub(super) fn overview(ui: &mut egui::Ui, sessions: &[Session], plan: Option<&Pl
         .show(ui, |ui| {
             // set_max_width can widen the ui, so cap at the space a narrow window has.
             ui.set_max_width(ui.available_width().min(960.0));
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(sessions.len().to_string()).size(32.0));
-                ui.label(RichText::new("Total sessions").weak());
-            });
-            ui.add_space(f32::from(theme::PANEL));
             let statuses: Vec<_> = sessions.iter().map(display_status).collect();
-            status_mix(ui, &statuses);
-            ui.add_space(theme::SECTION);
+            hero(ui, sessions.len(), &statuses);
+            ui.add_space(theme::S6);
 
             let providers: Vec<_> = [Provider::Claude, Provider::Codex]
                 .into_iter()
@@ -190,24 +197,39 @@ pub(super) fn overview(ui: &mut egui::Ui, sessions: &[Session], plan: Option<&Pl
                 ("Reasoning", token_count(sum(|t| t.reasoning))),
             ];
 
-            ui.columns(3, |columns| {
-                card(&mut columns[0], "Providers", &providers);
-                if let Some(plan) = plan {
-                    // PLAN.md status tables log tasks, not every plan step, so this is shown as
-                    // rows marked done rather than as plan progress or a current phase.
-                    columns[0].add_space(f32::from(theme::PANEL));
-                    card(
-                        &mut columns[0],
-                        "PLAN.md status table",
-                        &[(
-                            "Rows marked done",
-                            format!("{} / {}", plan.done, plan.total),
-                        )],
-                    );
-                }
-                card(&mut columns[1], "Tasks", &task_lines);
-                card(&mut columns[2], "Tokens (known values only)", &token_lines);
+            // PLAN.md status tables log tasks, not every plan step, so this is shown as
+            // rows marked done rather than as plan progress or a current phase.
+            let plan_line = plan.map(|plan| {
+                [(
+                    "Rows marked done",
+                    format!("{} / {}", plan.done, plan.total),
+                )]
             });
+            let providers_card = |ui: &mut egui::Ui| {
+                card(ui, icons::USERS, "Providers", &providers);
+                if let Some(line) = &plan_line {
+                    ui.add_space(theme::S4);
+                    card(ui, icons::FILE_TEXT, "PLAN.md status table", line);
+                }
+            };
+            let tasks_card = |ui: &mut egui::Ui| card(ui, icons::LIST_CHECKS, "Tasks", &task_lines);
+            let tokens_card = |ui: &mut egui::Ui| {
+                card(ui, icons::COINS, "Tokens (known values only)", &token_lines)
+            };
+            if ui.available_width() < 720.0 {
+                providers_card(ui);
+                ui.add_space(theme::S4);
+                tasks_card(ui);
+                ui.add_space(theme::S4);
+                tokens_card(ui);
+            } else {
+                ui.spacing_mut().item_spacing.x = theme::S4;
+                ui.columns(3, |columns| {
+                    providers_card(&mut columns[0]);
+                    tasks_card(&mut columns[1]);
+                    tokens_card(&mut columns[2]);
+                });
+            }
         });
 }
 
