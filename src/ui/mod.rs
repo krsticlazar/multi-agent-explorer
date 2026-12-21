@@ -6,6 +6,7 @@ mod motion;
 mod overview;
 mod theme;
 mod tree;
+mod widgets;
 
 use std::{
     path::PathBuf,
