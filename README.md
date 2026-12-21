@@ -8,7 +8,7 @@ MAX is not an AI harness and uses no tokens. It does not run or talk to any mode
 
 ## Download
 
-[Release v0.1.1](https://github.com/krsticlazar/multi-agent-explorer/releases/tag/v0.1.1) provides **Windows x86-64 only**. Download `max-0.1.1-windows-x86_64.exe` and `SHA256SUMS.txt`. Compare the PowerShell output of `Get-FileHash .\max-0.1.1-windows-x86_64.exe` with the corresponding SHA-256 value before opening the executable.
+[Release v0.1.2](https://github.com/krsticlazar/multi-agent-explorer/releases/tag/v0.1.2) provides **Windows x86-64 only**. Download `max-0.1.2-windows-x86_64.exe` and `SHA256SUMS.txt`. Compare the PowerShell output of `Get-FileHash .\max-0.1.2-windows-x86_64.exe` with the corresponding SHA-256 value before opening the executable.
 
 Linux and macOS builds remain unverified. For future releases that include Unix archives, download `max-<version>-<platform>.tar.gz` and its `.sha256` file. The platform names are `linux-x86_64`, `macos-aarch64` and `macos-x86_64`. Run `shasum -a 256 -c <archive>.sha256` from the download directory, then extract with `tar -xzf <archive>` in an empty directory and run `./max`.
 

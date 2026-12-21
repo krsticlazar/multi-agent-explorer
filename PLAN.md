@@ -186,6 +186,7 @@ Platform
 
 Release history
 - Both v0.1.0 and v0.1.1 shipped for Windows only on 2026-12-16. The v0.1.1 release added the executable and window icons and an OpenGL startup error dialog.
+- v0.1.2 shipped for Windows only on 2026-12-21. It brings the GUI redesign: graphite theme, Inter and JetBrains Mono fonts, Lucide icons, motion, and Windows 11 Mica.
 
 ## Decisions
 - 2026-12-21: GUI redesign keeps egui 0.38 and glow. Glass level 1 (simulated, app-painted) everywhere plus level 3 Windows 11 Mica via `window-vibrancy` 0.8; level 2 in-app blur rejected because `egui_bg_layer` needs egui 0.37. Popups stay opaque. The Running lamp pulse is the only continuous animation.
