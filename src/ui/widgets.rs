@@ -419,46 +419,23 @@ pub fn section_heading(ui: &mut Ui, icon: Option<&str>, text: &str) {
 }
 
 /// Space above `content` so that it sits centered in a `line` tall first line.
-fn center_pad(ui: &mut Ui, line: f32, content: f32) {
-    let saved = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
-    ui.add_space(((line - content) / 2.0).max(0.0));
-    ui.spacing_mut().item_spacing.y = saved;
-}
-
-/// A label and its value. One-line values are centered with the label in a `LINE` tall row; a
-/// taller (wrapped) value keeps the label beside its first line. The value height is remembered
-/// from the previous frame, so a changed row settles one frame later.
+/// A label and its value. Both sit in rows at least `LINE` tall with items centered, so a
+/// one-line value lines up with its label and a wrapped value keeps the label on its first row.
 pub fn property_row(ui: &mut Ui, label: &str, add_value: impl FnOnce(&mut Ui)) {
     const LINE: f32 = 24.0;
     const LABEL: f32 = 144.0;
-    let key = ui.scope_id().with(("property_row", label));
-    let known = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(LINE);
-    let tall = known > LINE + 6.0; // more than one line (a button row is a little over LINE)
-    let label_height = ui.text_style_height(&egui::TextStyle::Body);
-    let mut measured = known;
     ui.horizontal_top(|ui| {
-        ui.allocate_ui_with_layout(vec2(LABEL, 0.0), Layout::top_down(Align::Min), |ui| {
-            ui.set_width(LABEL);
-            if !tall {
-                center_pad(ui, LINE.max(known), label_height);
-            }
-            ui.label(RichText::new(label).color(theme::TEXT_SECONDARY));
-        });
-        let value = ui.vertical(|ui| {
-            let top = ui.cursor().top();
-            if !tall {
-                center_pad(ui, LINE, known);
-            }
-            let pad = ui.cursor().top() - top;
-            add_value(ui);
-            pad
-        });
-        measured = value.response.rect.height() - value.inner;
+        ui.spacing_mut().interact_size.y = LINE;
+        ui.allocate_ui_with_layout(
+            vec2(LABEL, LINE),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.set_min_size(vec2(LABEL, LINE));
+                ui.label(RichText::new(label).color(theme::TEXT_SECONDARY));
+            },
+        );
+        ui.horizontal_wrapped(add_value);
     });
-    if (measured - known).abs() > 0.5 {
-        ui.data_mut(|d| d.insert_temp(key, measured));
-        ui.ctx().request_repaint();
-    }
 }
 
 pub fn empty_state(ui: &mut Ui, icon: &str, title: &str, detail: Option<&str>) {

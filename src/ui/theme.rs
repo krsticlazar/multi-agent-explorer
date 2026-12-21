@@ -25,8 +25,8 @@ pub const CONTROL_ACTIVE: Color32 = wa(26);
 pub const CONTROL_STROKE: Color32 = wa(20);
 pub const CONTROL_STROKE_HOVER: Color32 = wa(40);
 pub const ROW_HOVER: Color32 = wa(11);
-// #1B1C21 at alpha 248, premultiplied.
-pub const RAISED: Color32 = Color32::from_rgba_premultiplied(26, 27, 32, 248);
+// Opaque: without a real blur, text under a translucent popup bleeds through.
+pub const RAISED: Color32 = Color32::from_rgb(0x1B, 0x1C, 0x21);
 
 // Text and accent
 pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(0xED, 0xED, 0xF0);

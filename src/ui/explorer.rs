@@ -442,12 +442,10 @@ fn show_details(ui: &mut egui::Ui, session: &Session) {
         Provider::Codex => "Thread ID",
     };
     widgets::property_row(ui, id_label, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            mono(ui, id.unwrap_or(NA));
-            if let Some(id) = id {
-                widgets::copy_button(ui, "Copy ID", id);
-            }
-        });
+        mono(ui, id.unwrap_or(NA));
+        if let Some(id) = id {
+            widgets::copy_button(ui, "Copy ID", id);
+        }
     });
     widgets::property_row(ui, "Status", |ui| {
         widgets::status_pill(ui, display_status(session));
