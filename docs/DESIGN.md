@@ -134,6 +134,7 @@ existing one-second tick.
 | Row selection fill and accent bar | 180 ms | cubic out |
 | Tab indicator slide | 220 ms | cubic in-out |
 | Panel content fade on tab or selection change | 240 ms | cubic out |
+| Group expand (chevron rotation, child row fade-in) | 180 ms | cubic out |
 | Popups and collapsing (`style.animation_time`) | 160 ms | egui default |
 
 The Running lamp breathes: a soft ring around the lamp fades in and out over
@@ -169,13 +170,13 @@ Animations never delay an action: clicks act on the frame they arrive.
 | [ Sessions | Overview ]        11 sessions  * 3 running  * 2 idle  * 6 done  |
 +--------------------------------------+---------------------------------------+
 | .------------------------------------.  .------------------------------------.|
-| | (Q Search sessions               ) |  | Backend Worker                     ||
+| | (Q Search sessions) [v Expand all] |  | Backend Worker                     ||
 | | [Status v][Provider v][Model v][Role v] | (* Running) Codex                ||
 | |                                    |  |                                    ||
-| | Director                (* Running)|  | Session                            ||
-| | Claude Code · sonnet · 14:32:01    |  |   Role            Worker           ||
-| | '- Kuhn · reader        (* Idle)   |  |   ...                              ||
-| | '- TASK-008 Backend     (* Running)|  | [Open in Codex]                    ||
+| | > Director  2 subagents (* Running)|  | Session                            ||
+| |   Claude Code · sonnet · 14:32:01  |  |   Role            Worker           ||
+| |   '- Kuhn · reader      (* Idle)   |  |   ...                              ||
+| |   '- TASK-008 Backend   (* Running)|  | [Open in Codex]                    ||
 | '------------------------------------'  '------------------------------------'|
 | Local monitoring · Read-only · Refresh 5 s                                   |
 +------------------------------------------------------------------------------+
@@ -204,10 +205,32 @@ tree built from visible rows, selection kept by provider and ID.
 - Rows are 44 pt: the name (top-level sessions in Inter SemiBold primary,
   subagents in Regular primary) and the status pill on the first line, then
   provider, role, model and last activity in Small secondary text.
-- Hierarchy: children indent 16 pt per level (up to four levels). Each child
-  draws a tree guide: a 1 pt vertical hairline for its ancestors and a rounded
-  elbow into its own row, so parent and subagents read as one group at a
-  glance.
+- Hierarchy: rows start 4 pt from the row edge and children indent 16 pt per
+  level (up to four levels). Each child draws a tree guide: a 1 pt vertical
+  hairline descending from its parent's chevron and a rounded elbow into its
+  own row, through the empty slot of a leaf, so parent and subagents read as
+  one group at a glance.
+- Disclosure: every row reserves a 16 pt slot left of its name. A row with
+  children shows the `chevron-right` icon there, rotated 90 degrees when open.
+  Clicking the chevron toggles the group; clicking the rest of the row selects
+  the session. The chevron is not a Tab stop. On a focused parent row, Left
+  collapses and Right expands.
+- A collapsed parent shows a Small tertiary count of everything hidden below
+  it ("10 subagents", "1 subagent") just left of its status pill. If any
+  hidden session is Running it also shows a static Running lamp and
+  "1 running" in the Running color. Nothing else changes color.
+- All groups start collapsed, so the list shows only top-level sessions. A
+  secondary button right of the search field reads `Expand all` (chevron-down
+  icon) or `Collapse all` (chevron-right icon), depending on whether any group
+  is open, and has a tooltip; it is disabled when no session has subagents.
+  Groups that appear later follow the last choice.
+- While a search or any filter is active, every group is treated as open so
+  every match shows. Chevrons are drawn open in tertiary and do nothing, and
+  the button is disabled with a tooltip. Clearing them restores the user's
+  collapse state.
+- Collapse state lives in memory only, keyed by provider and session ID, and
+  is not saved. A selected session inside a collapsed group stays in the
+  details pane. Rows stay 44 pt and the list stays virtualized.
 - Hover fades in `ROW_HOVER`. Selection fades in `ACCENT_SOFT` and grows a
   2 pt accent bar on the left edge. Keyboard focus draws a 1.5 pt accent ring.
 - Search field and filters sit above the list inside the list panel. Active
