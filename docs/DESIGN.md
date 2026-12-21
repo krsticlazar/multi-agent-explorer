@@ -35,11 +35,13 @@ From back to front:
    glass layer or an opaque control behind it.
 3. Controls: inputs, dropdowns and buttons on glass. A slightly stronger
    translucent fill and hairline, 8 pt radius.
-4. Raised: menus, dropdown lists and tooltips. Nearly opaque `RAISED`, a
-   hairline and a large shadow, so they read over any content.
+4. Raised: menus, dropdown lists and tooltips. Opaque `RAISED`, a hairline
+   and a large shadow, so they read over any content (without a real blur,
+   text under a translucent popup bleeds through).
 
-This is level 1 glass: simulated translucency over an app-painted backdrop.
-There is no real backdrop blur (see "Glass levels").
+On Windows 11 the backdrop itself is translucent over the OS Mica material;
+everywhere else it is opaque. There is no in-app backdrop blur (see "Glass
+levels").
 
 ## Tokens
 
@@ -59,7 +61,7 @@ All tokens live in `src/ui/theme.rs`. Colors are sRGB; `wa(n)` means
 | `CONTROL_STROKE` | `wa(20)` | control hairline |
 | `CONTROL_STROKE_HOVER` | `wa(40)` | hovered control hairline |
 | `ROW_HOVER` | `wa(11)` | hovered list row |
-| `RAISED` | `#1B1C21`, alpha 248 | menus, popups, tooltips |
+| `RAISED` | `#1B1C21` | menus, popups, tooltips |
 | `TEXT_PRIMARY` | `#EDEDF0` | names, values, titles |
 | `TEXT_SECONDARY` | `#A3A5AD` | labels, metadata |
 | `TEXT_TERTIARY` | `#868892` | hints, footer, placeholders |
@@ -98,10 +100,10 @@ labels.
 
 ### Spacing, radii, shadows
 
-- 4 pt grid: `S1` 4, `S2` 8, `S3` 12, `S4` 16, `S6` 24, `S8` 32.
+- 4 pt grid: `S1` 4, `S2` 8, `S3` 12, `S4` 16, `S6` 24.
 - Controls are 30 pt tall. List rows are 44 pt tall (fixed, so the list stays
   virtualized with `ScrollArea::show_rows`).
-- Radii: `R_XS` 4 (tags, scroll handle), `R_SM` 6 (rows, small buttons),
+- Radii: `R_SM` 6 (rows, small buttons),
   `R_MD` 8 (controls, menus, tooltips), `R_LG` 12 (panels, cards),
   `R_PILL` (status pills, tab indicator).
 - Shadows: `SHADOW_PANEL` offset (0, 6), blur 20, black 30%;
@@ -135,7 +137,7 @@ existing one-second tick.
 | Popups and collapsing (`style.animation_time`) | 160 ms | egui default |
 
 The Running lamp breathes: a soft ring around the lamp fades in and out over
-2 s. It repaints at most 15 times a second, and only while a Running lamp is
+2 s. It repaints at most 10 times a second, and only while a Running lamp is
 on screen. With nothing running, MAX keeps its one-second tick.
 
 Animations never delay an action: clicks act on the frame they arrive.
@@ -143,7 +145,7 @@ Animations never delay an action: clicks act on the frame they arrive.
 ## Components (`src/ui/widgets.rs`)
 
 - `glass_frame` / `card`: glass panel with stroke, top highlight, shadow.
-- `button` (secondary), `primary_button`, `ghost_button`, `icon_button`:
+- `button` (secondary), `primary_button`, `ghost_button`:
   animated hover fill and border, press step, optional leading icon.
 - `search_field`: text field with a leading search icon.
 - `filter_combo`: dropdown chip; an active filter shows its value on
@@ -259,9 +261,18 @@ text. With no workspaces, the card is replaced by an empty state.
 
 ## Glass levels
 
-- Level 1, implemented: translucent glass panels over an app-painted
-  backdrop, with hairlines, a top highlight and soft shadows. It works on
-  every OpenGL 2 driver and costs a few extra triangles per frame.
-- Level 2, real in-app backdrop blur: not adopted (see PLAN.md Decisions).
-- Level 3, OS window effects (Mica, Acrylic, vibrancy): not adopted (see
-  PLAN.md Decisions).
+- Level 1, the base on every platform: translucent glass panels over an
+  app-painted backdrop, with hairlines, a top highlight and soft shadows.
+  It is simulated translucency, not blur, works on every OpenGL 2 driver
+  and costs a few extra triangles per frame.
+- Level 2, real in-app backdrop blur: not adopted. `egui_bg_layer` 0.37
+  requires egui 0.37, and it only blurs what egui itself painted.
+- Level 3, Windows 11 Mica: on. The window is created transparent and
+  `window-vibrancy::apply_mica` puts the dark Mica material behind it; the
+  backdrop is then painted at alpha 110 so Mica shows through while the
+  glass panels and text keep their contrast. Acrylic and blur are not used
+  because they lag on resize on current Windows builds.
+- Fallbacks: if Mica fails (Windows 10, other platforms) the backdrop and
+  clear color are opaque, the level 1 look. If the transparent window cannot
+  be created (an OpenGL driver without an alpha surface), MAX retries once
+  with an opaque window before showing the OpenGL error dialog.

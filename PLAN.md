@@ -164,6 +164,13 @@ Done on `astra-fixes` (2026-12-21)
 - `9041c7b` tests `Scanner::tick` end to end with synthetic process facts, roots and clocks across restart, including the one-hour boundary, a failed sample and discovery refresh. Live session count comparisons are separate checks.
 - `8c2b147` tests concurrent workspace additions and removals with 24 threads synchronized by a barrier, using an isolated temporary config directory.
 
+Done on `gui-redesign` (2026-12-21, not merged)
+- Visual redesign to docs/DESIGN.md: a design system in `src/ui/` (theme tokens, fonts, Lucide icons, motion, widgets) used by every screen. Graphite backdrop with glass panels, one periwinkle accent, Inter and JetBrains Mono (OFL) and a Lucide subset (ISC) bundled in `assets/fonts/`.
+- Session rows show tree rails with elbows for subagents, status pills, animated hover and selection; details are grouped into sections; the overview uses glass cards; the launcher has the app icon, a scrollable workspace card and an empty state. Behavior, wording, filters, tree order and virtualization are unchanged; `--dump` output matches main.
+- Motion: hover, press, selection, tab slide and panel fades through `motion.rs`, repainting only while they move. Running lamps breathe at 10 fps only while one is on screen (release build: 4.06% of one core idle without a Running lamp vs 4.01% on main; 7.19% vs 4.22% with one).
+- Windows 11 Mica behind a translucent backdrop (`window-vibrancy`), with an opaque fallback and an opaque-window retry at startup.
+- Project skills vendored for Claude Code and Codex: frontend-design (Apache-2.0) and egui, egui-ui-design, egui-review, egui-kittest (MIT AND BSD-3-Clause) in `.claude/skills/` and `.agents/skills/`.
+
 Accepted limitations
 - `resume --last`, unresolved named resumes and ID-less same-folder recency matches may assign the wrong thread because they lack a stable ID.
 - With a good process sample, the one-hour rule for unclaimed threads restores Completed after restart even without evidence of exit.
@@ -181,6 +188,7 @@ Release history
 - Both v0.1.0 and v0.1.1 shipped for Windows only on 2026-12-16. The v0.1.1 release added the executable and window icons and an OpenGL startup error dialog.
 
 ## Decisions
+- 2026-12-21: GUI redesign keeps egui 0.38 and glow. Glass level 1 (simulated, app-painted) everywhere plus level 3 Windows 11 Mica via `window-vibrancy` 0.8; level 2 in-app blur rejected because `egui_bg_layer` needs egui 0.37. Popups stay opaque. The Running lamp pulse is the only continuous animation.
 - 2026-12-20: New agent workflow. Codex `gpt-6.3-astra` (high) orchestrates only: it confirms each problem, writes a short brief (files, failing test, direction) and delegates implementation to native `gpt-6.2-sol` (medium) coworkers. Astra reviews the diff, runs checks plus a real-data `--dump` comparison against main, then commits and pushes. Reviews default to Sol medium; Astra high only for risky status or persistence logic. Astra does not write production code itself. Reason: the audit run had Astra write everything and delegate only reviews, which cost most of the Codex quota.
 - 2026-12-20: Linux and macOS testing is postponed; Windows is the only verified platform.
 - 2026-12-15: Workspace launcher shipped early at owner request: the app opens on the workspace list, File menu (Open folder, Open recent, Close workspace, Exit), list kept in the OS config dir as workspaces.txt.
