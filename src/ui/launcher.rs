@@ -21,10 +21,12 @@ pub struct Launcher {
     error: Option<String>,
     title: String,
     icon: Option<egui::TextureHandle>,
+    /// OS backdrop (Mica) shows through the translucent canvas.
+    glass: bool,
 }
 
 impl Launcher {
-    pub fn new(ctx: &egui::Context, folder: Option<PathBuf>) -> Self {
+    pub fn new(ctx: &egui::Context, folder: Option<PathBuf>, glass: bool) -> Self {
         theme::apply(ctx);
         // Keep the native title bar dark whatever the OS theme is.
         ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark));
@@ -44,6 +46,7 @@ impl Launcher {
             error: None,
             title: String::new(),
             icon,
+            glass,
         };
         if let Some(folder) = folder {
             launcher.open(folder);
@@ -169,12 +172,16 @@ impl Launcher {
         // A centered 600 pt column reads as a start page, not a stretched form.
         let width = ui.available_width().min(600.0);
         ui.add_space(theme::S6);
-        ui.vertical_centered(|ui| {
-            ui.set_max_width(width);
-            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                self.column(ui);
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.set_max_width(width);
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                        self.column(ui);
+                    });
+                });
             });
-        });
     }
 
     fn column(&mut self, ui: &mut egui::Ui) {
@@ -337,6 +344,14 @@ fn workspace_row(ui: &mut egui::Ui, folder: &Path) -> Option<RowAction> {
 }
 
 impl eframe::App for Launcher {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        if self.glass {
+            [0.0; 4]
+        } else {
+            theme::CANVAS.to_normalized_gamma_f32()
+        }
+    }
+
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if let Some(app) = &mut self.open {
             eframe::App::logic(app, ctx, frame);
@@ -352,6 +367,7 @@ impl eframe::App for Launcher {
         widgets::paint_backdrop(
             &ctx.layer_painter(egui::LayerId::background()),
             ctx.content_rect(),
+            self.glass,
         );
         if title != self.title {
             ui.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));

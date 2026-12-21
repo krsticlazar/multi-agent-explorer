@@ -44,13 +44,27 @@ fn focus_ring(painter: &Painter, rect: Rect, radius: egui::CornerRadius) {
     );
 }
 
-pub fn paint_backdrop(painter: &Painter, rect: Rect) {
-    painter.rect_filled(rect, 0, theme::CANVAS);
+/// With `glass` the canvas is translucent so the OS backdrop (Mica) shows through.
+pub fn paint_backdrop(painter: &Painter, rect: Rect, glass: bool) {
+    let tint = |c: Color32| {
+        if glass {
+            Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 110)
+        } else {
+            c
+        }
+    };
+    let canvas = tint(theme::CANVAS);
     let top = Rect::from_min_size(rect.min, vec2(rect.width(), rect.height() * 0.4));
+    // Below the gradient only: translucent layers must not overlap or the seam shows.
+    painter.rect_filled(
+        Rect::from_min_max(pos2(rect.left(), top.bottom()), rect.max),
+        0,
+        canvas,
+    );
     painter.add(Shape::gradient_rect(
         top,
         Direction::TopDown,
-        [theme::BACKDROP_TOP, theme::CANVAS],
+        [tint(theme::BACKDROP_TOP), canvas],
     ));
 }
 

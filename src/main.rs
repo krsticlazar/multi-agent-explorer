@@ -29,20 +29,11 @@ fn main() -> eframe::Result {
     // A folder argument opens that dashboard directly; otherwise start on the workspace list.
     let folder = env::args_os().nth(1).map(PathBuf::from);
 
-    let result = eframe::run_native(
-        "Multi-Agent Explorer",
-        eframe::NativeOptions {
-            viewport: eframe::egui::ViewportBuilder::default()
-                .with_inner_size([960.0, 680.0])
-                .with_min_inner_size([680.0, 400.0])
-                .with_icon(
-                    eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
-                        .expect("embedded icon.png is a valid PNG"),
-                ),
-            ..Default::default()
-        },
-        Box::new(move |cc| Ok(Box::new(ui::Launcher::new(&cc.egui_ctx, folder)))),
-    );
+    // Mica needs an alpha surface; some OpenGL drivers cannot make one, so retry opaque once.
+    let mut result = run(folder.clone(), cfg!(windows));
+    if cfg!(windows) && result.is_err() {
+        result = run(folder, false);
+    }
     // Release builds have no console, so a failed window start would otherwise close silently.
     if let Err(error) = &result {
         rfd::MessageDialog::new()
@@ -54,6 +45,31 @@ fn main() -> eframe::Result {
             .show();
     }
     result
+}
+
+fn run(folder: Option<PathBuf>, transparent: bool) -> eframe::Result {
+    eframe::run_native(
+        "Multi-Agent Explorer",
+        eframe::NativeOptions {
+            viewport: eframe::egui::ViewportBuilder::default()
+                .with_inner_size([960.0, 680.0])
+                .with_min_inner_size([680.0, 400.0])
+                .with_transparent(transparent)
+                .with_icon(
+                    eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
+                        .expect("embedded icon.png is a valid PNG"),
+                ),
+            ..Default::default()
+        },
+        Box::new(move |cc| {
+            // Windows 11 Mica; any error (older Windows) leaves glass off.
+            #[cfg(windows)]
+            let glass = transparent && window_vibrancy::apply_mica(cc, Some(true)).is_ok();
+            #[cfg(not(windows))]
+            let glass = false;
+            Ok(Box::new(ui::Launcher::new(&cc.egui_ctx, folder, glass)))
+        }),
+    )
 }
 
 // Release builds on Windows have no console (windows_subsystem), so --dump prints nothing there; use a debug build.
