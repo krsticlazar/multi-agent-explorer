@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use eframe::egui::{self, Align, Button, CentralPanel, Label, Layout, Panel, RichText};
+use eframe::egui::{self, Align, CentralPanel, Label, Layout, Panel, RichText};
 
 use crate::{
     localtime,
@@ -97,50 +97,27 @@ impl App {
 
     fn header(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            // The project, not the app, is the title: users read it to see which folder is open.
-            let project_width = (ui.available_width() - 200.0).max(0.0);
-            ui.allocate_ui_with_layout(
-                egui::vec2(project_width, ui.spacing().interact_size.y),
-                Layout::left_to_right(Align::Center),
-                |ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                self.state_pill(ui);
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    // The project, not the app, is the title: users read it to see which folder is open.
                     ui.add(
-                        Label::new(RichText::new(self.folder_name()).size(theme::TITLE_SIZE))
-                            .truncate(),
+                        Label::new(
+                            RichText::new(self.folder_name())
+                                .font(fonts::semibold(theme::TITLE))
+                                .color(theme::TEXT_PRIMARY),
+                        )
+                        .truncate(),
                     )
                     .on_hover_text(self.root.to_string_lossy());
-                },
-            );
-
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if let Some(time) = self.last_refresh {
-                    let clock = |time| {
-                        let offset = localtime::utc_offset(time);
-                        localtime::clock(localtime::seconds(time, offset), offset)
-                    };
-                    // The UI repaints every second, so the current time ticks; the scan time is on hover.
-                    ui.label(RichText::new(clock(SystemTime::now())).monospace().weak())
-                        .on_hover_text(format!("Last refresh {}", clock(time)));
-                }
-                if self.scan_error.is_some() {
-                    ui.label(RichText::new("Refresh error").color(theme::FAILED));
-                } else if stale(self.last_result.elapsed()) {
-                    ui.label(RichText::new("Stale").color(theme::FAILED));
-                } else if !self.partial.is_empty() {
-                    ui.label(RichText::new("Partial").color(theme::FAILED));
-                } else if self.last_refresh.is_some() {
-                    ui.label("Live");
-                    dot(ui, theme::RUNNING);
-                } else {
-                    ui.label(RichText::new("Scanning").weak());
-                }
+                });
             });
         });
         ui.add(
             Label::new(
                 RichText::new(self.root.to_string_lossy())
                     .monospace()
-                    .size(12.0)
-                    .weak(),
+                    .color(theme::TEXT_TERTIARY),
             )
             .truncate(),
         );
@@ -150,11 +127,60 @@ impl App {
                 format!("Incomplete scan ({})", self.partial.join(", ")),
             );
         }
-        ui.add_space(f32::from(theme::PANEL));
+        ui.add_space(theme::S3);
         ui.horizontal(|ui| {
-            self.tabs(ui);
+            widgets::tabs(
+                ui,
+                "main_tabs",
+                &mut self.tab,
+                &[
+                    (Tab::Sessions, icons::SESSIONS, "Sessions"),
+                    (Tab::Overview, icons::OVERVIEW, "Overview"),
+                ],
+            );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| self.counts(ui));
         });
+    }
+
+    /// Capsule with the scan state (lamp and text) and the clock; "Last refresh" on hover.
+    fn state_pill(&self, ui: &mut egui::Ui) {
+        let (text, color) = if self.scan_error.is_some() {
+            ("Refresh error", theme::FAILED)
+        } else if stale(self.last_result.elapsed()) {
+            ("Stale", theme::FAILED)
+        } else if !self.partial.is_empty() {
+            ("Partial", theme::FAILED)
+        } else if self.last_refresh.is_some() {
+            ("Live", theme::RUNNING)
+        } else {
+            ("Scanning", theme::TEXT_TERTIARY)
+        };
+        egui::Frame::new()
+            .fill(theme::CONTROL)
+            .stroke(egui::Stroke::new(1.0, theme::CONTROL_STROKE))
+            .corner_radius(theme::R_PILL)
+            .inner_margin(egui::Margin::symmetric(theme::M3, 3))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = theme::S2;
+                    // No pulse: a pulsing header would repaint forever.
+                    widgets::lamp(ui, color);
+                    ui.label(RichText::new(text).color(color));
+                    if let Some(time) = self.last_refresh {
+                        let clock = |time| {
+                            let offset = localtime::utc_offset(time);
+                            localtime::clock(localtime::seconds(time, offset), offset)
+                        };
+                        // The UI repaints every second, so the current time ticks; the scan time is on hover.
+                        ui.label(
+                            RichText::new(clock(SystemTime::now()))
+                                .monospace()
+                                .color(theme::TEXT_SECONDARY),
+                        )
+                        .on_hover_text(format!("Last refresh {}", clock(time)));
+                    }
+                });
+            });
     }
 
     /// Right-to-left: the caller lays these out from the right edge.
@@ -175,44 +201,26 @@ impl App {
                 value.to_string()
             }
         };
+        // Beside the tabs, the full strip needs about 430 pt; below that keep lamps and values.
+        let compact = ui.available_width() < 440.0;
         for (status, value) in [Status::Completed, Status::Idle, Status::Running]
             .into_iter()
             .zip(counts.into_iter().rev())
         {
-            ui.label(RichText::new(count(value)).monospace());
-            ui.label(RichText::new(status.label()).color(theme::status_color(status)));
-            dot(ui, theme::status_color(status));
-            ui.add_space(f32::from(theme::ROW));
-        }
-        ui.label(RichText::new(count(self.sessions.len())).monospace());
-        ui.label(RichText::new("Sessions").weak());
-    }
-
-    fn tabs(&mut self, ui: &mut egui::Ui) {
-        for (tab, label) in [(Tab::Sessions, "Sessions"), (Tab::Overview, "Overview")] {
-            if tab != Tab::Sessions {
-                ui.add_space(f32::from(theme::ROW));
-            }
-            let active = self.tab == tab;
-            let text = if active {
-                RichText::new(label)
-            } else {
-                RichText::new(label).weak()
-            };
-            let response = ui.add(Button::new(text).frame(false));
-            if active {
-                // An underline on the panel edge marks the open tab.
-                let rect = response.rect;
-                let y = rect.bottom() + f32::from(theme::ROW) - 1.0;
-                ui.painter().line_segment(
-                    [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
-                    egui::Stroke::new(2.0, theme::TEXT_PRIMARY),
+            let label = status.label();
+            ui.scope(|ui| {
+                widgets::stat(
+                    ui,
+                    Some(theme::status_color(status)),
+                    &count(value),
+                    if compact { "" } else { label },
                 );
-            }
-            if response.clicked() {
-                self.tab = tab;
-            }
+            })
+            .response
+            .on_hover_text(label);
+            ui.add_space(theme::S2);
         }
+        widgets::stat(ui, None, &count(self.sessions.len()), "Sessions");
     }
 }
 
@@ -245,64 +253,90 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let transparent = egui::Frame::NONE;
         Panel::top("header")
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::BACKGROUND)
-                    .inner_margin(egui::Margin {
-                        left: theme::PANEL,
-                        right: theme::PANEL,
-                        top: theme::PANEL,
-                        bottom: theme::ROW,
-                    }),
-            )
+            .frame(transparent.inner_margin(egui::Margin {
+                left: theme::M4,
+                right: theme::M4,
+                top: theme::M2,
+                bottom: theme::M3,
+            }))
             .show(ui, |ui| self.header(ui));
         Panel::bottom("footer")
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::BACKGROUND)
-                    .inner_margin(egui::Margin::symmetric(theme::PANEL, theme::ROW)),
-            )
+            .frame(transparent.inner_margin(egui::Margin::symmetric(theme::M4, theme::M2)))
             .show(ui, |ui| {
-                ui.label(
-                    RichText::new(format!(
-                        "Local monitoring · Read-only · Refresh {} s",
-                        REFRESH.as_secs()
-                    ))
-                    .small()
-                    .weak(),
-                );
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = theme::S2;
+                    ui.label(
+                        RichText::new(icons::SHIELD)
+                            .size(theme::SMALL)
+                            .color(theme::TEXT_TERTIARY),
+                    );
+                    ui.label(
+                        RichText::new(format!(
+                            "Local monitoring · Read-only · Refresh {} s",
+                            REFRESH.as_secs()
+                        ))
+                        .small()
+                        .color(theme::TEXT_TERTIARY),
+                    );
+                });
             });
 
-        let body = egui::Frame::new()
-            .fill(theme::BACKGROUND)
-            .inner_margin(theme::PANEL);
+        // Fades the body in when the tab changes; it only scales opacity, so clicks are not delayed.
+        let fade = motion::fade(ui.ctx(), ui.make_persistent_id("tab_fade"), self.tab as u64);
         if self.tab == Tab::Overview {
-            CentralPanel::default().frame(body).show(ui, |ui| {
-                overview::overview(ui, &self.sessions, self.plan.as_ref());
-            });
+            CentralPanel::default()
+                .frame(transparent.inner_margin(egui::Margin {
+                    left: theme::M4,
+                    right: theme::M4,
+                    top: 0,
+                    bottom: theme::M4,
+                }))
+                .show(ui, |ui| {
+                    ui.multiply_opacity(fade);
+                    overview::overview(ui, &self.sessions, self.plan.as_ref());
+                });
             return;
         }
         let list_width = (ui.available_width() * 0.45).max(456.0);
+        let half_gap = theme::M3 / 2;
         Panel::left("session_list")
             .exact_size(list_width)
-            .frame(body)
+            .frame(transparent.inner_margin(egui::Margin {
+                left: theme::M4,
+                right: half_gap,
+                top: 0,
+                bottom: theme::M4,
+            }))
             .show(ui, |ui| {
-                explorer::session_list(
-                    ui,
-                    &self.sessions,
-                    &self.root,
-                    self.scan_error.as_ref().map_or(Ok(self.last_refresh), Err),
-                    &mut self.selected,
-                    &mut self.filters,
-                );
+                ui.multiply_opacity(fade);
+                widgets::glass(ui, egui::Margin::same(theme::M4), |ui| {
+                    ui.set_min_size(ui.available_size());
+                    explorer::session_list(
+                        ui,
+                        &self.sessions,
+                        &self.root,
+                        self.scan_error.as_ref().map_or(Ok(self.last_refresh), Err),
+                        &mut self.selected,
+                        &mut self.filters,
+                    );
+                });
             });
-        let details = egui::Frame::new()
-            .fill(theme::SURFACE)
-            .inner_margin(egui::Margin::symmetric(24, theme::PANEL));
-        CentralPanel::default().frame(details).show(ui, |ui| {
-            explorer::session_details(ui, &self.sessions, self.selected.as_ref())
-        });
+        CentralPanel::default()
+            .frame(transparent.inner_margin(egui::Margin {
+                left: half_gap,
+                right: theme::M4,
+                top: 0,
+                bottom: theme::M4,
+            }))
+            .show(ui, |ui| {
+                ui.multiply_opacity(fade);
+                widgets::glass(ui, egui::Margin::same(theme::M4), |ui| {
+                    ui.set_min_size(ui.available_size());
+                    explorer::session_details(ui, &self.sessions, self.selected.as_ref());
+                });
+            });
     }
 }
 

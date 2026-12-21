@@ -6,7 +6,7 @@ use std::{
 
 use eframe::egui::{self, Button, CentralPanel, Label, MenuBar, Panel, RichText};
 
-use super::{App, theme};
+use super::{App, fonts, icons, motion, theme, widgets};
 
 const NEW_WINDOW: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
     egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
@@ -20,16 +20,30 @@ pub struct Launcher {
     open: Option<App>,
     error: Option<String>,
     title: String,
+    icon: Option<egui::TextureHandle>,
 }
 
 impl Launcher {
     pub fn new(ctx: &egui::Context, folder: Option<PathBuf>) -> Self {
         theme::apply(ctx);
+        // Keep the native title bar dark whatever the OS theme is.
+        ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark));
+        let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon.png"))
+            .ok()
+            .map(|data| {
+                let size = [data.width as usize, data.height as usize];
+                ctx.load_texture(
+                    "app-icon",
+                    egui::ColorImage::from_rgba_unmultiplied(size, &data.rgba),
+                    egui::TextureOptions::LINEAR,
+                )
+            });
         let mut launcher = Self {
             workspaces: load(),
             open: None,
             error: None,
             title: String::new(),
+            icon,
         };
         if let Some(folder) = folder {
             launcher.open(folder);
@@ -152,9 +166,9 @@ impl Launcher {
     }
 
     fn list(&mut self, ui: &mut egui::Ui) {
-        // A centered 640 pt column reads as a start page, not a stretched form.
-        let width = ui.available_width().min(640.0);
-        ui.add_space(48.0);
+        // A centered 600 pt column reads as a start page, not a stretched form.
+        let width = ui.available_width().min(600.0);
+        ui.add_space(theme::S6);
         ui.vertical_centered(|ui| {
             ui.set_max_width(width);
             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
@@ -164,57 +178,73 @@ impl Launcher {
     }
 
     fn column(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Workspaces").size(theme::TITLE_SIZE));
-        ui.add_space(theme::INLINE);
-        ui.label(
-            RichText::new("Project folders MAX can monitor. Only one is scanned at a time.").weak(),
-        );
-        ui.add_space(theme::SECTION);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = theme::S3;
+            if let Some(icon) = &self.icon {
+                ui.add(egui::Image::new(icon).fit_to_exact_size(egui::Vec2::splat(40.0)));
+            }
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = theme::S1;
+                ui.label(
+                    RichText::new("Workspaces")
+                        .font(fonts::semibold(theme::TITLE))
+                        .color(theme::TEXT_PRIMARY),
+                );
+                ui.label(
+                    RichText::new(
+                        "Project folders MAX can monitor. Only one is scanned at a time.",
+                    )
+                    .color(theme::TEXT_SECONDARY),
+                );
+            });
+        });
+        ui.add_space(theme::S6);
         if let Some(error) = &self.error {
-            ui.label(RichText::new(error).color(theme::FAILED));
-            ui.add_space(f32::from(theme::PANEL));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = theme::S2;
+                ui.label(RichText::new(icons::ALERT).color(theme::FAILED));
+                ui.label(RichText::new(error).color(theme::FAILED));
+            });
+            ui.add_space(theme::S4);
         }
         let mut remove = None;
         if self.workspaces.is_empty() {
-            ui.label(RichText::new("No workspaces yet").weak());
+            widgets::empty_state(
+                ui,
+                icons::FOLDER_OPEN,
+                "No workspaces yet",
+                Some("Open a project folder to start monitoring it."),
+            );
         } else {
-            egui::Frame::new()
-                .fill(theme::SURFACE)
-                .stroke(theme::OUTLINE)
-                .corner_radius(8)
-                .inner_margin(theme::INLINE)
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    for (index, folder) in self.workspaces.clone().into_iter().enumerate() {
-                        if index > 0 {
-                            ui.add_space(2.0);
-                        }
-                        match workspace_row(ui, &folder) {
-                            Some(RowAction::Open) => self.open(folder),
-                            Some(RowAction::Remove) => remove = Some(index),
-                            None => {}
-                        }
+            widgets::glass(ui, egui::Margin::same(theme::M2), |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                for (index, folder) in self.workspaces.clone().into_iter().enumerate() {
+                    match workspace_row(ui, &folder) {
+                        Some(RowAction::Open) => self.open(folder),
+                        Some(RowAction::Remove) => remove = Some(index),
+                        None => {}
                     }
-                });
+                }
+            });
         }
         if let Some(index) = remove {
             self.save(self.workspaces[index].clone(), false);
         }
-        ui.add_space(theme::SECTION);
+        ui.add_space(theme::S6);
         ui.horizontal(|ui| {
-            if ui.add(theme::primary("Open folder...")).clicked() {
+            if widgets::primary_button(ui, Some(icons::FOLDER_OPEN), "Open folder...").clicked() {
                 self.pick(true);
             }
-            if ui.button("Add folder...").clicked() {
+            if widgets::button(ui, Some(icons::FOLDER_PLUS), "Add folder...").clicked() {
                 self.pick(false);
             }
         });
         if let Some(path) = list_path() {
-            ui.add_space(theme::SECTION);
+            ui.add_space(theme::S6);
             ui.label(
                 RichText::new(format!("List file: {}", path.display()))
                     .small()
-                    .weak(),
+                    .color(theme::TEXT_TERTIARY),
             );
         }
     }
@@ -241,41 +271,58 @@ fn workspace_row(ui: &mut egui::Ui, folder: &Path) -> Option<RowAction> {
         .map_or_else(|| text.clone(), |name| name.to_string_lossy());
     let response = ui.interact(rect, id, sense);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !missing, &name));
-    if response.hovered() && !missing {
-        ui.painter().rect_filled(rect, theme::RADIUS, theme::HOVER);
-    }
-    if response.has_focus() {
-        ui.painter().rect_stroke(
-            rect,
-            theme::RADIUS,
-            egui::Stroke::new(1.0, theme::TEXT_PRIMARY),
-            egui::StrokeKind::Inside,
-        );
-    }
+    let hovered = response.hovered() && !missing;
+    widgets::row_background(ui, rect, id, hovered, false, response.has_focus());
     let remove_rect = egui::Rect::from_center_size(
-        egui::pos2(rect.right() - 12.0 - 36.0, rect.center().y),
-        egui::vec2(72.0, 28.0),
+        egui::pos2(rect.right() - theme::S2 - 40.0, rect.center().y),
+        egui::vec2(80.0, 24.0),
     );
-    let mut inner = rect.shrink2(egui::vec2(12.0, 8.0));
-    inner.max.x = remove_rect.left() - 8.0;
+    let chevron = motion::hover(ui.ctx(), id.with("chevron"), hovered);
+    let icon_font = egui::FontId::proportional(16.0);
+    ui.painter().text(
+        egui::pos2(rect.left() + theme::S4 + 8.0, rect.center().y),
+        egui::Align2::CENTER_CENTER,
+        icons::FOLDER,
+        icon_font.clone(),
+        theme::TEXT_TERTIARY,
+    );
+    ui.painter().text(
+        egui::pos2(remove_rect.left() - theme::S2 - 6.0, rect.center().y),
+        egui::Align2::CENTER_CENTER,
+        icons::CHEVRON_RIGHT,
+        icon_font,
+        theme::TEXT_TERTIARY.gamma_multiply(chevron),
+    );
+    let mut inner = rect.shrink2(egui::vec2(0.0, 8.0));
+    inner.min.x = rect.left() + theme::S4 + 28.0;
+    inner.max.x = remove_rect.left() - theme::S2 - 20.0;
     let mut text_ui = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(inner));
     text_ui.spacing_mut().item_spacing.y = 2.0;
     text_ui.style_mut().interaction.selectable_labels = false;
     let title = if missing {
-        RichText::new(format!("{name} (missing)")).weak()
+        RichText::new(format!("{name} (missing)")).color(theme::TEXT_SECONDARY)
     } else {
-        RichText::new(&*name)
+        RichText::new(&*name).color(theme::TEXT_PRIMARY)
     };
-    text_ui.add(Label::new(title).truncate());
-    text_ui.add(Label::new(RichText::new(&*text).monospace().size(12.0).weak()).truncate());
+    text_ui.add(Label::new(title.font(fonts::semibold(theme::BODY))).truncate());
+    text_ui.add(
+        Label::new(
+            RichText::new(&*text)
+                .monospace()
+                .color(theme::TEXT_TERTIARY),
+        )
+        .truncate(),
+    );
     // Re-register after the labels so the row stays the click target; Remove goes on top.
     let open = ui.interact(rect, id, sense).clicked();
     let removed = ui
-        .put(
-            remove_rect,
-            Button::new(RichText::new("Remove").weak()).frame(false),
+        .scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(remove_rect)
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+            |ui| widgets::ghost_button(ui, Some(icons::TRASH), "Remove").clicked(),
         )
-        .clicked();
+        .inner;
     if removed {
         Some(RowAction::Remove)
     } else if open {
@@ -297,6 +344,11 @@ impl eframe::App for Launcher {
             Some(app) => format!("{} - Multi-Agent Explorer", app.folder_name()),
             None => "Multi-Agent Explorer".to_owned(),
         };
+        let ctx = ui.ctx().clone();
+        widgets::paint_backdrop(
+            &ctx.layer_painter(egui::LayerId::background()),
+            ctx.content_rect(),
+        );
         if title != self.title {
             ui.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title = title;
@@ -307,12 +359,8 @@ impl eframe::App for Launcher {
         if ui.input_mut(|input| input.consume_shortcut(&NEW_WINDOW)) {
             self.new_window();
         }
-        Panel::top("menu")
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::BACKGROUND)
-                    .inner_margin(egui::Margin::symmetric(theme::ROW, 2)),
-            )
+        let menu = Panel::top("menu")
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(theme::M2, 2)))
             .show(ui, |ui| {
                 self.menu(ui);
                 if self.open.is_some()
@@ -321,11 +369,17 @@ impl eframe::App for Launcher {
                     ui.colored_label(theme::FAILED, error);
                 }
             });
+        let bar = menu.response.rect;
+        ui.painter().hline(
+            bar.x_range(),
+            bar.bottom(),
+            egui::Stroke::new(1.0, theme::GLASS_STROKE),
+        );
         match &mut self.open {
             Some(app) => eframe::App::ui(app, ui, frame),
             None => {
                 CentralPanel::default()
-                    .frame(egui::Frame::new().fill(theme::BACKGROUND).inner_margin(24))
+                    .frame(egui::Frame::NONE.inner_margin(theme::M4))
                     .show(ui, |ui| self.list(ui));
             }
         }
