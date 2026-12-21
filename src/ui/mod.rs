@@ -31,6 +31,16 @@ enum Tab {
 
 const REFRESH: Duration = Duration::from_secs(5);
 
+/// Session list panel width in pt: the widest realistic collapsed parent row plus its frames.
+/// Measured with the bundled fonts, the row is 617.7 pt: a 20 pt chevron slot, the 302.4 pt line
+/// "Claude Code · claude-sonnet-5-5 · 2026-12-15 16:09:15", an 8 pt gap and a 287.3 pt right
+/// cluster (12 edge, 97.8 "Rate Limited" pill, 16, 74.3 "99 subagents", 16, 49.3 "1 running",
+/// 12, 10 lamp). The frames add 56 pt (16 + 6 panel margins, 2 x 17 glass margin and stroke).
+const LIST_WIDTH: f32 = 676.0;
+/// The list gives way to the details pane below this panel width, down to `LIST_MIN_WIDTH`.
+const DETAILS_MIN_WIDTH: f32 = 280.0;
+const LIST_MIN_WIDTH: f32 = 456.0;
+
 enum ScanError {
     UnreadableFolder,
     Disconnected,
@@ -307,8 +317,9 @@ impl eframe::App for App {
                 });
             return;
         }
-        // The list gets two thirds so collapsed rows keep their model and time visible.
-        let list_width = (ui.available_width() * 2.0 / 3.0).max(456.0);
+        let list_width = LIST_WIDTH
+            .min(ui.available_width() - DETAILS_MIN_WIDTH)
+            .max(LIST_MIN_WIDTH);
         let half_gap = theme::M3 / 2;
         Panel::left("session_list")
             .show_separator_line(false)
