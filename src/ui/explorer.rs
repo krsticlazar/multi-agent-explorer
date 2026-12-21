@@ -1,7 +1,7 @@
 use std::{
     borrow::Cow,
     cmp::Reverse,
-    collections::BTreeSet,
+    collections::{BTreeSet, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     path::Path,
     time::SystemTime,
@@ -149,22 +149,121 @@ fn filter_combo<'a>(
     });
 }
 
+/// One shown list row: a session, its tree depth and its group facts.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Row {
+    index: usize,
+    depth: usize,
+    /// Session index of the row's tree parent, if any.
+    parent: Option<usize>,
+    /// Every session below this one in the tree, shown or hidden.
+    descendants: usize,
+    /// Running sessions among `descendants`.
+    running: usize,
+    /// The group is open; always false for a row without descendants.
+    expanded: bool,
+}
+
+/// Which groups are open. Memory only; groups not toggled since the last "all" follow `expand_all`.
+#[derive(Default)]
+struct Groups {
+    expand_all: bool,
+    toggled: HashSet<egui::Id>,
+}
+
+impl Groups {
+    fn is_expanded(&self, id: egui::Id) -> bool {
+        self.expand_all != self.toggled.contains(&id)
+    }
+
+    fn toggle(&mut self, id: egui::Id) {
+        if !self.toggled.remove(&id) {
+            self.toggled.insert(id);
+        }
+    }
+
+    fn set_all(&mut self, expanded: bool) {
+        self.expand_all = expanded;
+        self.toggled.clear();
+    }
+}
+
+fn group_id(session: &Session) -> egui::Id {
+    egui::Id::unique((provider_name(session.provider), session.row_key()))
+}
+
 #[derive(Default)]
 pub(super) struct List {
     filters: Filters,
     cached: Option<(Filters, Vec<(usize, usize)>)>,
+    groups: Groups,
+    shown: Option<Vec<Row>>,
 }
 
 impl List {
     pub(super) fn invalidate(&mut self) {
         self.cached = None;
+        self.shown = None;
     }
-    fn rows(&mut self, sessions: &[Session]) -> &[(usize, usize)] {
+
+    fn rows(&mut self, sessions: &[Session]) -> &[Row] {
         if self.cached.as_ref().is_none_or(|(f, _)| f != &self.filters) {
             self.cached = Some((self.filters.clone(), visible_rows(sessions, &self.filters)));
+            self.shown = None;
         }
-        &self.cached.as_ref().unwrap().1
+        if self.shown.is_none() {
+            // A search or filter shows every match, so groups count as open without changing `groups`.
+            let forced = self.filters.is_active();
+            self.shown = Some(shown_rows(
+                &self.cached.as_ref().unwrap().1,
+                |i| forced || self.groups.is_expanded(group_id(&sessions[i])),
+                |i| display_status(&sessions[i]) == Status::Running,
+            ));
+        }
+        self.shown.as_deref().unwrap()
     }
+
+    #[allow(dead_code)] // Used by the group chevron in the next piece.
+    fn toggle(&mut self, id: egui::Id) {
+        self.groups.toggle(id);
+        self.shown = None;
+    }
+
+    #[allow(dead_code)] // Used by the expand/collapse-all button in the next piece.
+    fn set_all(&mut self, expanded: bool) {
+        self.groups.set_all(expanded);
+        self.shown = None;
+    }
+}
+
+/// Tree rows minus the descendants of collapsed groups. `expanded(i)` says whether the group of
+/// session `i` is open; `running(i)` whether session `i` is Running.
+fn shown_rows(
+    tree: &[(usize, usize)],
+    expanded: impl Fn(usize) -> bool,
+    running: impl Fn(usize) -> bool,
+) -> Vec<Row> {
+    let mut rows = Vec::new();
+    // Session indices of the shown ancestors of the current row.
+    let mut ancestors: Vec<usize> = Vec::new();
+    let mut position = 0;
+    while let Some(&(index, depth)) = tree.get(position) {
+        ancestors.truncate(depth);
+        let below = &tree[position + 1..];
+        let below = &below[..below.iter().take_while(|row| row.1 > depth).count()];
+        let open = !below.is_empty() && expanded(index);
+        rows.push(Row {
+            index,
+            depth,
+            parent: ancestors.last().copied(),
+            descendants: below.len(),
+            running: below.iter().filter(|row| running(row.0)).count(),
+            expanded: open,
+        });
+        ancestors.push(index);
+        position += if open { 1 } else { 1 + below.len() };
+    }
+    rows
 }
 
 pub(super) fn session_list(
@@ -211,8 +310,8 @@ pub(super) fn session_list(
         rows.len(),
         |ui, range| {
             for position in range {
-                let (index, depth) = rows[position];
-                let session = &sessions[index];
+                let row = rows[position];
+                let session = &sessions[row.index];
                 let status = display_status(session);
                 let name = display_name(session);
                 if session_row(
@@ -220,7 +319,7 @@ pub(super) fn session_list(
                     session,
                     status,
                     &name,
-                    depth,
+                    row.depth,
                     sibling_rails(rows, position),
                     today,
                     session.last_activity.and_then(localtime::utc_offset),
@@ -236,10 +335,10 @@ pub(super) fn session_list(
 /// For the row at `position`, whether each rail column (0 = children of a root) continues
 /// below it: the ancestor at that level, or the row itself for its own level, has a later
 /// sibling. Scans forward only until every level is settled, so it is cheap per visible row.
-fn sibling_rails(rows: &[(usize, usize)], position: usize) -> [bool; 4] {
+fn sibling_rails(rows: &[Row], position: usize) -> [bool; 4] {
     let mut rails = [false; 4];
-    let mut open = rows[position].1.min(4);
-    for &(_, depth) in &rows[position + 1..] {
+    let mut open = rows[position].depth.min(4);
+    for &Row { depth, .. } in &rows[position + 1..] {
         if open == 0 {
             break;
         }
@@ -712,6 +811,9 @@ mod tests {
             })
             .collect();
         let mut list = List::default();
+        assert_eq!(list.rows(&rows).len(), 1);
+        assert_eq!(list.rows(&rows)[0].descendants, 4999);
+        list.set_all(true);
         assert_eq!(list.rows(&rows).len(), 5000);
         assert_eq!(list.rows(&rows).as_ptr(), list.rows(&rows).as_ptr());
         egui::__run_test_ui(|ui| {
@@ -723,7 +825,72 @@ mod tests {
         list.filters.query = "no match".into();
         assert!(list.rows(&rows).is_empty());
         list.invalidate();
-        assert!(list.cached.is_none());
+        assert!(list.cached.is_none() && list.shown.is_none());
+    }
+
+    #[test]
+    fn shown_rows_hide_collapsed_descendants() {
+        // a(0) b(1) c(2) d(1) e(0) f(1)
+        let tree: Vec<_> = [0, 1, 2, 1, 0, 1].into_iter().enumerate().collect();
+        let shown = |open: &[usize]| shown_rows(&tree, |i| open.contains(&i), |i| i == 2);
+        let rows = shown(&[]);
+        assert_eq!(rows.iter().map(|r| r.index).collect::<Vec<_>>(), [0, 4]);
+        assert_eq!((rows[0].descendants, rows[0].running), (3, 1));
+        assert_eq!((rows[1].descendants, rows[1].running), (1, 0));
+        assert!(rows.iter().all(|r| !r.expanded && r.parent.is_none()));
+
+        let rows = shown(&[0]);
+        assert_eq!(
+            rows.iter().map(|r| r.index).collect::<Vec<_>>(),
+            [0, 1, 3, 4]
+        );
+        assert!(rows[0].expanded && !rows[1].expanded);
+        assert_eq!(rows[1].descendants, 1);
+        assert_eq!((rows[1].parent, rows[2].parent), (Some(0), Some(0)));
+
+        let rows = shown(&[0, 1, 4]);
+        let parents: Vec<_> = rows.iter().map(|r| r.parent).collect();
+        assert_eq!(parents, [None, Some(0), Some(1), Some(0), None, Some(4)]);
+        assert!(!rows[2].expanded && !rows[3].expanded && !rows[5].expanded); // leaves
+    }
+
+    #[test]
+    fn search_and_filters_force_groups_open_without_losing_state() {
+        let sessions = [
+            Session {
+                id: "p".into(),
+                name: Some("parent".into()),
+                ..session()
+            },
+            Session {
+                id: "c1".into(),
+                name: Some("alpha".into()),
+                parent_id: Some("p".into()),
+                ..session()
+            },
+            Session {
+                id: "c2".into(),
+                name: Some("beta".into()),
+                parent_id: Some("p".into()),
+                ..session()
+            },
+        ];
+        let mut list = List::default();
+        assert_eq!(list.rows(&sessions).len(), 1);
+        list.filters.query = "alpha".into();
+        let rows = list.rows(&sessions);
+        assert_eq!((rows.len(), rows[0].index), (1, 1));
+        list.filters.query.clear();
+        list.filters.role = Some("Backend".into());
+        assert_eq!(list.rows(&sessions).len(), 3);
+        list.filters.role = None;
+        assert_eq!(list.rows(&sessions).len(), 1);
+        list.toggle(group_id(&sessions[0]));
+        assert_eq!(list.rows(&sessions).len(), 3);
+        list.filters.query = "e".into(); // matches all three
+        assert_eq!(list.rows(&sessions).len(), 3);
+        list.filters.query.clear();
+        assert_eq!(list.rows(&sessions).len(), 3);
     }
 
     #[test]
@@ -771,16 +938,25 @@ mod tests {
 
     #[test]
     fn sibling_rails_look_ahead_only_as_far_as_needed() {
+        let rows_at = |depths: &[usize]| -> Vec<Row> {
+            depths
+                .iter()
+                .map(|&depth| Row {
+                    depth,
+                    ..Default::default()
+                })
+                .collect()
+        };
         // a(0) b(1) c(2) d(1) e(0): depths of a small tree, indices irrelevant.
-        let rows: Vec<_> = [0, 1, 2, 1, 0].into_iter().enumerate().collect();
+        let rows = rows_at(&[0, 1, 2, 1, 0]);
         let rails = |i| sibling_rails(&rows, i);
         assert_eq!(rails(0), [false; 4]);
         assert_eq!(rails(1), [true, false, false, false]); // d follows b
         assert_eq!(rails(2), [true, false, false, false]); // c ends b's group; d follows b
-        let rows: Vec<_> = [0, 1, 2, 1].into_iter().enumerate().collect();
+        let rows = rows_at(&[0, 1, 2, 1]);
         assert_eq!(sibling_rails(&rows, 2), [true, false, false, false]);
         assert_eq!(sibling_rails(&rows, 3), [false; 4]);
-        let rows: Vec<_> = [0, 1, 2, 2].into_iter().enumerate().collect();
+        let rows = rows_at(&[0, 1, 2, 2]);
         assert_eq!(sibling_rails(&rows, 2), [false, true, false, false]); // c has a sibling
         assert_eq!(sibling_rails(&rows, 3), [false; 4]);
     }
