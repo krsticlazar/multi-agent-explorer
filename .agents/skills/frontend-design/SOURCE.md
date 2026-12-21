@@ -1,0 +1,2 @@
+Source: https://github.com/anthropics/skills/tree/c82f95bc9d46711013adb11f692bcd915f559ce0/skills/frontend-design
+License: Apache-2.0 (LICENSE.txt). Copied unmodified.
