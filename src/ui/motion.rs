@@ -61,9 +61,9 @@ pub fn fade(ctx: &egui::Context, id: Id, key: u64) -> f32 {
     easing::cubic_out(t)
 }
 
-/// Breathing 0..1. Call only while a Running lamp is painted: it keeps repainting at ~15 fps.
+/// Breathing 0..1. Call only while a Running lamp is painted: it keeps repainting at ~10 fps.
 pub fn pulse(ctx: &egui::Context) -> f32 {
-    ctx.request_repaint_after(Duration::from_millis(66));
+    ctx.request_repaint_after(Duration::from_millis(100));
     let phase = ctx.input(|i| i.time) as f32 / PULSE_PERIOD;
     0.5 - 0.5 * (phase * std::f32::consts::TAU).cos()
 }
