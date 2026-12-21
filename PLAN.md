@@ -174,6 +174,7 @@ Done on `gui-redesign` (2026-12-21, not merged)
 Done on `collapse-subagents` (2026-12-21, not merged)
 - Subagent groups in the Sessions list collapse behind a chevron, collapsed by default. A collapsed parent shows the count of hidden sessions and, if any is Running, a Running lamp with the running count. Expand all / Collapse all sits next to the search field.
 - Search and filters force every group open, so matches always show; the user's own collapse state returns when they are cleared. Collapse state is memory-only. The pure `shown_rows` in `src/ui/explorer.rs` computes the shown rows and counts and is unit tested.
+- Meaningful session names: Claude subagents use `description` and a non-default `agentType` from `agent-<id>.meta.json`; main Claude sessions use the live name, then the transcript's `custom-title`, then `ai-title`; unnamed role-less `codex exec` threads read "codex exec <short id>". Short-id fallbacks stay.
 
 Accepted limitations
 - `resume --last`, unresolved named resumes and ID-less same-folder recency matches may assign the wrong thread because they lack a stable ID.
