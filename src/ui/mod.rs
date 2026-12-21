@@ -307,7 +307,8 @@ impl eframe::App for App {
                 });
             return;
         }
-        let list_width = (ui.available_width() * 0.45).max(456.0);
+        // The list gets two thirds so collapsed rows keep their model and time visible.
+        let list_width = (ui.available_width() * 2.0 / 3.0).max(456.0);
         let half_gap = theme::M3 / 2;
         Panel::left("session_list")
             .show_separator_line(false)
