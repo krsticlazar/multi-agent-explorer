@@ -188,7 +188,7 @@ Done in v0.1.5 (branch `fixes-0.1.5`, merged 2026-12-22)
 - Removed the clock, the Live pill and the Running lamp pulse. `Refresh error` and `Stale` still show.
 - Workspace rows no longer overlap; their chevron is gone.
 
-Done on `nested-0.1.6` (2026-12-22, not released)
+Done in v0.1.6 (branch `nested-0.1.6`, 2026-12-22)
 - A `codex exec` run nests under the Claude session that started it when it carries the label `--thread-source "claude:<session-id>[:<name>]"`. Codex stores the label in the first row of the rollout and keeps it on resume. Codex records no parent of its own for such a run, and guessing one from start times was rejected.
 - Its own subagents nest below it, so the tree now has grandchildren across providers.
 - The label also gives the run its name and links it to its live process (same label, start within 30 s), so it reads Running. A finished `codex exec` run reads Completed at once instead of Unknown for an hour.
@@ -196,8 +196,8 @@ Done on `nested-0.1.6` (2026-12-22, not released)
 - After an update, an exe that still has a release file name is renamed to the new version, and the footer shows the version. Before, `max-0.1.4-windows-x86_64.exe` kept that name with 0.1.5 inside, which looked like a failed update. A name the user chose is kept. The new version renames itself once the old process is gone, so rollback is unchanged.
 - A Claude subagent copied into a continued session no longer jumps between the two parents.
 
-Open for 0.1.6 (release only when the owner says so)
-- Tested live with two parallel labeled runs, one with its own subagent. Not tested yet: ten or more parallel runs, and a full Orchestrator run in a real project.
+Open after v0.1.6
+- Tested live with ten parallel labeled runs (all nested, each status matched the end time Codex recorded) and earlier with a run that had its own subagent. Not tested yet: a full Orchestrator run in a real project.
 - The bootstrap templates in multi-agent-project-starter do not add the label yet. That repository's own agents do it from a local brief; MAX does not depend on it.
 - How Codex Desktop lists a labeled run is not checked.
 
@@ -223,6 +223,7 @@ Release history
 - v0.1.3 shipped for Windows only on 2026-12-21. It adds collapsible subagent groups, a session list sized to its widest row, and meaningful session names from Claude titles and subagent metadata.
 - v0.1.4 shipped for Windows only on 2026-12-22. It adds the self-update: a startup check, signed releases, and an in-place update from the menu bar. It is the first release with an updater, so older versions must be replaced by hand once.
 - v0.1.5 is for Windows only, 2026-12-22. It shows the Codex sessions that earlier versions missed, uses less CPU, and fixes the workspace list. It is the first release that v0.1.4 can install by itself.
+- v0.1.6 is for Windows only, 2026-12-22. It nests labeled Codex runs under the Claude session that started them, names the exe after its version when an update installs it, and shows the version in the footer.
 
 ## Decisions
 - 2026-12-22: Codex nesting uses an explicit label only; MAX never guesses a parent from start times. The older rule stays: a Codex worker listed with a task in the starter's `workers.md` appears under the project's single Orchestrator session. An exe with a release name follows the version after an update; a name the user chose stays.
