@@ -196,6 +196,11 @@ Done on `nested-0.1.6` (2026-12-22, not released)
 - After an update, an exe that still has a release file name is renamed to the new version, and the footer shows the version. Before, `max-0.1.4-windows-x86_64.exe` kept that name with 0.1.5 inside, which looked like a failed update. A name the user chose is kept. The new version renames itself once the old process is gone, so rollback is unchanged.
 - A Claude subagent copied into a continued session no longer jumps between the two parents.
 
+Open for 0.1.6 (release only when the owner says so)
+- Tested live with two parallel labeled runs, one with its own subagent. Not tested yet: ten or more parallel runs, and a full Orchestrator run in a real project.
+- The bootstrap templates in multi-agent-project-starter do not add the label yet. That repository's own agents do it from a local brief; MAX does not depend on it.
+- How Codex Desktop lists a labeled run is not checked.
+
 Accepted limitations
 - A labeled run is listed only if its working folder is inside the open project, like every other session.
 - `resume --last`, unresolved named resumes and ID-less same-folder recency matches may assign the wrong thread because they lack a stable ID.
