@@ -85,6 +85,7 @@ Automatic updates work on Windows from v0.1.4. Replace v0.1.3 and older by hand 
 3. It asks other MAX windows of the same exe to close. It never kills them; if one stays open for 15 seconds, the update stops and nothing is replaced.
 4. It renames the running exe to `<exe name>.update-old`, puts the new one in its place and starts it with the same folder open.
 5. If the new version does not confirm its start within 30 seconds, MAX stops it and restores the old exe. Otherwise the new version deletes the old file.
+6. From v0.1.6, a file that still has its download name, such as `max-0.1.5-windows-x86_64.exe`, gets the name of the new version. A shortcut or taskbar pin to the old name then stops working. To avoid that, give the file your own name, such as `MAX.exe`: MAX never changes it.
 
 Windows cannot swap a running exe in one step, so step 4 is two renames. A power cut exactly between them can leave the exe under its `.update-old` name.
 

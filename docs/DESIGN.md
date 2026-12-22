@@ -176,7 +176,7 @@ Animations never delay an action: clicks act on the frame they arrive.
 | |   '- Kuhn · reader      (* Idle)   |  |   ...                              ||
 | |   '- TASK-008 Backend   (* Running)|  | [Open in Codex]                    ||
 | '------------------------------------'  '------------------------------------'|
-| Local monitoring · Read-only · Refresh 5 s                                   |
+| Local monitoring · Read-only · Refresh 5 s · v0.1.6                          |
 +------------------------------------------------------------------------------+
 ```
 

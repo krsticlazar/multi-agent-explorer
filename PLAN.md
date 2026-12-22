@@ -193,6 +193,7 @@ Done on `nested-0.1.6` (2026-12-22, not released)
 - Its own subagents nest below it, so the tree now has grandchildren across providers.
 - The label also gives the run its name and links it to its live process (same label, start within 30 s), so it reads Running. A finished `codex exec` run reads Completed at once instead of Unknown for an hour.
 - `workers.md` rows that start with the worker's name, as newer starters write them, are read correctly.
+- After an update, an exe that still has a release file name is renamed to the new version, and the footer shows the version. Before, `max-0.1.4-windows-x86_64.exe` kept that name with 0.1.5 inside, which looked like a failed update. A name the user chose is kept. The new version renames itself once the old process is gone, so rollback is unchanged.
 - A Claude subagent copied into a continued session no longer jumps between the two parents.
 
 Accepted limitations
