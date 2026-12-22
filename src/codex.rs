@@ -20,12 +20,9 @@ pub fn codex_home() -> Option<PathBuf> {
         .or_else(|| env::home_dir().map(|home| home.join(".codex")))
 }
 
+/// Every rollout file, listed per day folder.
 #[derive(Default)]
-pub struct Rollouts {
-    days: Vec<PathBuf>,
-    cached: HashMap<PathBuf, RolloutDay>,
-    by_thread: HashMap<String, PathBuf>,
-}
+pub struct Rollouts(HashMap<PathBuf, RolloutDay>);
 
 struct RolloutDay {
     modified: Option<SystemTime>,
@@ -34,69 +31,26 @@ struct RolloutDay {
 
 impl Rollouts {
     pub fn discover(&mut self, home: &Path, source: &Source) {
-        let days: Vec<_> = date_folders(home, source).collect();
-        let mut changed = self.days != days;
-        let mut previous = std::mem::take(&mut self.cached);
-        for (i, day) in days.iter().enumerate() {
+        let mut previous = std::mem::take(&mut self.0);
+        for (i, day) in date_folders(home, source).enumerate() {
             let modified = source
-                .entry(day)
+                .entry(&day)
                 .and_then(|metadata| metadata.modified().ok());
             // Directory mtimes can lag on NTFS, so the two newest days are always relisted.
-            let old = previous.remove(day);
-            if let Some(cached) = old.as_ref()
+            if let Some(cached) = previous.remove(&day)
                 && i >= 2
                 && modified.is_some()
                 && cached.modified == modified
             {
-                self.cached.insert(day.clone(), old.unwrap());
-            } else if let Some(files) = files_in_day(day, source) {
-                changed |= old.is_none_or(|cached| cached.files != files);
-                self.cached
-                    .insert(day.clone(), RolloutDay { modified, files });
+                self.0.insert(day, cached);
+            } else if let Some(files) = files_in_day(&day, source) {
+                self.0.insert(day, RolloutDay { modified, files });
             }
         }
-        changed |= self.cached.len() != days.len();
-        if !changed {
-            return;
-        }
-        self.days = days;
-
-        let mut by_thread = HashMap::new();
-        for path in self.recent(usize::MAX) {
-            let Some(id) = path
-                .file_stem()
-                .and_then(|name| name.to_str())
-                .and_then(|name| name.strip_prefix("rollout-"))
-                .and_then(|name| name.get("YYYY-MM-DDTHH-MM-SS".len()..))
-                .and_then(|name| name.strip_prefix('-'))
-            else {
-                continue;
-            };
-            by_thread
-                .entry(id.to_owned())
-                .or_insert_with(|| path.clone());
-        }
-        self.by_thread = by_thread;
     }
 
-    pub fn recent(&self, max_days: usize) -> impl Iterator<Item = &PathBuf> {
-        self.days
-            .iter()
-            .take(max_days)
-            .filter_map(|day| self.cached.get(day))
-            .flat_map(|day| &day.files)
-    }
-
-    pub fn older(&self, days: usize) -> impl Iterator<Item = &PathBuf> {
-        self.days
-            .iter()
-            .skip(days)
-            .filter_map(|day| self.cached.get(day))
-            .flat_map(|day| &day.files)
-    }
-
-    pub fn find_rollout(&self, thread_id: &str) -> Option<&PathBuf> {
-        self.by_thread.get(thread_id)
+    pub fn files(&self) -> impl Iterator<Item = &PathBuf> {
+        self.0.values().flat_map(|day| &day.files)
     }
 }
 
@@ -138,17 +92,18 @@ fn files_in_day(path: &Path, source: &Source) -> Option<Vec<PathBuf>> {
     let mut files: Vec<_> = local
         .entries(path)
         .filter(|entry| {
-            entry
-                .file_name()
-                .to_str()
-                .is_some_and(|name| name.starts_with("rollout-") && name.ends_with(".jsonl"))
-                && local
-                    .entry(&entry.path())
-                    .is_some_and(|metadata| metadata.is_file())
+            entry.file_name().to_str().is_some_and(|name| {
+                name.starts_with("rollout-")
+                    && (name.ends_with(".jsonl") || name.ends_with(".jsonl.zst"))
+            }) && local
+                .entry(&entry.path())
+                .is_some_and(|metadata| metadata.is_file())
         })
         .map(|entry| entry.path())
         .collect();
-    files.sort_unstable_by(|a, b| b.cmp(a));
+    // While Codex converts a file both forms exist; the plain one sorts first and is the live one.
+    files.sort_unstable();
+    files.dedup_by(|file, plain| store::is_compressed(file) && file.with_extension("") == *plain);
     if local.failed() {
         source.fail();
         None
@@ -223,6 +178,10 @@ pub struct CodexFile {
 
 impl CodexFile {
     pub fn feed(&mut self, line: &str) {
+        if let Some(timestamp) = bulk_row(line) {
+            self.last_activity = parse_timestamp(timestamp).or(self.last_activity);
+            return;
+        }
         let Ok(row) = serde_json::from_str::<Value>(line) else {
             return;
         };
@@ -232,6 +191,9 @@ impl CodexFile {
         }
         let payload = &row["payload"];
         match row["type"].as_str() {
+            // A forked thread's file repeats the header of its source; the first header is its own.
+            Some("session_meta")
+                if self.id.is_some() && payload["id"].as_str() != self.id.as_deref() => {}
             Some("session_meta") if payload["id"].as_str().is_some() => {
                 self.id = string(&payload["id"]);
                 self.git_branch = string(&payload["git"]["branch"]);
@@ -357,6 +319,25 @@ impl CodexFile {
     }
 }
 
+/// The timestamp of a row that carries only conversation content. Such rows are most of a
+/// rollout, so recognizing them by prefix avoids parsing them. Any other layout is parsed.
+fn bulk_row(line: &str) -> Option<&str> {
+    let (timestamp, rest) = line.strip_prefix(r#"{"timestamp":""#)?.split_once('"')?;
+    let rest = rest.strip_prefix(r#","ordinal":"#).map_or(rest, |rest| {
+        rest.trim_start_matches(|c: char| c.is_ascii_digit())
+    });
+    let kind = rest.strip_prefix(r#","type":""#)?;
+    [
+        r#"response_item""#,
+        r#"world_state""#,
+        r#"token_usage_record""#,
+        r#"event_msg","payload":{"type":"item_completed""#,
+    ]
+    .iter()
+    .any(|bulk| kind.starts_with(bulk))
+    .then_some(timestamp)
+}
+
 pub fn string(value: &Value) -> Option<String> {
     value.as_str().map(str::to_owned)
 }
@@ -434,10 +415,18 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/home/.codex")
     }
 
+    fn rollout<'a>(rollouts: &'a Rollouts, id: &str) -> &'a PathBuf {
+        let name = format!("{id}.jsonl");
+        rollouts
+            .files()
+            .find(|path| path.to_string_lossy().ends_with(&name))
+            .unwrap()
+    }
+
     fn fixture(id: &str) -> CodexFile {
         let mut rollouts = Rollouts::default();
         rollouts.discover(&fixture_home(), &Source::default());
-        let path = rollouts.find_rollout(id).unwrap();
+        let path = rollout(&rollouts, id);
         let mut file = CodexFile::default();
         for line in fs::read_to_string(path).unwrap().lines() {
             file.feed(line);
@@ -604,7 +593,7 @@ mod tests {
     }
 
     #[test]
-    fn lists_only_the_newest_date_folders_and_finds_old_rollouts() {
+    fn lists_every_date_folder_and_new_files() {
         let home = TempHome::new("rollouts");
         let mut fixtures = Rollouts::default();
         fixtures.discover(&fixture_home(), &Source::default());
@@ -616,7 +605,7 @@ mod tests {
         ] {
             let dir = home.0.join("sessions").join(day);
             fs::create_dir_all(&dir).unwrap();
-            let original = fixtures.find_rollout(id).unwrap();
+            let original = rollout(&fixtures, id);
             let copy = dir.join(original.file_name().unwrap());
             fs::copy(original, &copy).unwrap();
             expected.push(copy);
@@ -629,20 +618,60 @@ mod tests {
 
         let mut rollouts = Rollouts::default();
         rollouts.discover(&home.0, &Source::default());
-        assert_eq!(rollouts.recent(0).count(), 0);
-        assert_eq!(rollouts.recent(1).count(), 0);
-        assert_eq!(
-            rollouts.recent(3).collect::<Vec<_>>(),
-            [&expected[2], &expected[1]]
-        );
-        assert_eq!(rollouts.find_rollout(ABORTED), Some(&expected[0]));
-        assert!(rollouts.find_rollout(CHILD).is_none());
+        let listed = |rollouts: &Rollouts| {
+            let mut files: Vec<_> = rollouts.files().cloned().collect();
+            files.sort_unstable();
+            files
+        };
+        assert_eq!(listed(&rollouts), expected);
 
-        let original = fixtures.find_rollout(CHILD).unwrap();
+        let original = rollout(&fixtures, CHILD);
         let new_rollout = empty.join(original.file_name().unwrap());
         fs::copy(original, &new_rollout).unwrap();
         rollouts.discover(&home.0, &Source::default());
-        assert_eq!(rollouts.find_rollout(CHILD), Some(&new_rollout));
+        expected.push(new_rollout);
+        assert_eq!(listed(&rollouts), expected);
+    }
+
+    #[test]
+    fn content_rows_only_move_the_last_activity() {
+        let mut file = CodexFile::default();
+        for kind in [
+            r#""ordinal":7,"type":"response_item","payload":{"type":"task_complete"}"#,
+            r#""type":"world_state","payload":{}"#,
+            r#""type":"event_msg","payload":{"type":"item_completed"}"#,
+        ] {
+            let line = format!(r#"{{"timestamp":"2026-12-13T12:00:00Z",{kind}}}"#);
+            assert_eq!(bulk_row(&line), Some("2026-12-13T12:00:00Z"), "{kind}");
+            file.feed(&line);
+        }
+        assert_eq!(file.last_activity, parse_timestamp("2026-12-13T12:00:00Z"));
+        assert_eq!(file.turn_state, TurnState::Unknown);
+        for line in [
+            r#"{"timestamp":"T","type":"event_msg","payload":{"type":"task_complete"}}"#,
+            r#"{"timestamp":"T","type":"session_meta","payload":{"x":"response_item"}}"#,
+            r#"{"type":"response_item"}"#,
+        ] {
+            assert_eq!(bulk_row(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_fork_keeps_its_own_identity() {
+        let mut file = CodexFile::default();
+        file.feed(
+            r#"{"type":"session_meta","payload":{"id":"fork","cwd":"new","git":{"branch":"a"}}}"#,
+        );
+        file.feed(r#"{"type":"session_meta","payload":{"id":"source","cwd":"old"}}"#);
+        file.feed(
+            r#"{"type":"session_meta","payload":{"id":"fork","cwd":"new","git":{"branch":"b"}}}"#,
+        );
+        let session = file.session().unwrap();
+        assert_eq!(
+            (session.id.as_str(), session.cwd.as_deref()),
+            ("fork", Some("new"))
+        );
+        assert_eq!(session.git_branch.as_deref(), Some("b"));
     }
 
     #[test]

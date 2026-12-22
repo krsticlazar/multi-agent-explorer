@@ -6,7 +6,7 @@ use std::{
 
 use eframe::egui::{self, Align, Button, CentralPanel, Label, Layout, MenuBar, Panel, RichText};
 
-use super::{App, fonts, icons, motion, theme, update::Updater, widgets};
+use super::{App, fonts, icons, theme, update::Updater, widgets};
 
 const NEW_WINDOW: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
     egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
@@ -16,6 +16,7 @@ const NEW_WINDOW: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
 /// Top-level window: a File menu, the saved workspace list, and at most one open dashboard.
 /// Closing a dashboard drops its `App`, which ends its scanner thread on the next send.
 pub struct Launcher {
+    ctx: egui::Context,
     workspaces: Vec<PathBuf>,
     open: Option<App>,
     error: Option<String>,
@@ -48,6 +49,7 @@ impl Launcher {
                 )
             });
         let mut launcher = Self {
+            ctx: ctx.clone(),
             workspaces: load(),
             open: None,
             error: None,
@@ -69,13 +71,13 @@ impl Launcher {
             return;
         }
         self.remember(folder.clone());
-        self.open = Some(App::new(folder));
+        self.open = Some(App::new(&self.ctx, folder));
     }
 
     /// A fresh `App` restarts the scanner from scratch; the old one ends on its next send.
     fn refresh(&mut self) {
         if let Some(app) = &self.open {
-            self.open = Some(App::new(app.root.clone()));
+            self.open = Some(App::new(&self.ctx, app.root.clone()));
         }
     }
 
@@ -299,25 +301,16 @@ fn workspace_row(ui: &mut egui::Ui, folder: &Path) -> Option<RowAction> {
         egui::pos2(rect.right() - theme::S2 - 40.0, rect.center().y),
         egui::vec2(80.0, 24.0),
     );
-    let chevron = motion::hover(ui.ctx(), id.with("chevron"), hovered);
-    let icon_font = fonts::icon(16.0);
     ui.painter().text(
         egui::pos2(rect.left() + theme::S4 + 8.0, rect.center().y),
         egui::Align2::CENTER_CENTER,
         icons::FOLDER,
-        icon_font.clone(),
+        fonts::icon(16.0),
         theme::TEXT_TERTIARY,
-    );
-    ui.painter().text(
-        egui::pos2(remove_rect.left() - theme::S2 - 6.0, rect.center().y),
-        egui::Align2::CENTER_CENTER,
-        icons::CHEVRON_RIGHT,
-        icon_font,
-        theme::TEXT_TERTIARY.gamma_multiply(chevron),
     );
     let mut inner = rect.shrink2(egui::vec2(0.0, 8.0));
     inner.min.x = rect.left() + theme::S4 + 28.0;
-    inner.max.x = remove_rect.left() - theme::S2 - 20.0;
+    inner.max.x = remove_rect.left() - theme::S2;
     let mut text_ui = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(inner));
     text_ui.spacing_mut().item_spacing.y = 2.0;
     text_ui.style_mut().interaction.selectable_labels = false;
@@ -337,14 +330,14 @@ fn workspace_row(ui: &mut egui::Ui, folder: &Path) -> Option<RowAction> {
     );
     // Re-register after the labels so the row stays the click target; Remove goes on top.
     let open = ui.interact(rect, id, sense).clicked();
-    let removed = ui
-        .scope_builder(
-            egui::UiBuilder::new()
-                .max_rect(remove_rect)
-                .layout(egui::Layout::right_to_left(egui::Align::Center)),
-            |ui| widgets::ghost_button(ui, Some(icons::TRASH), "Remove").clicked(),
-        )
-        .inner;
+    // A child, not a scope: a scope would move the cursor up to the button and overlap the next row.
+    let mut remove_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt((id, "remove"))
+            .max_rect(remove_rect)
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+    );
+    let removed = widgets::ghost_button(&mut remove_ui, Some(icons::TRASH), "Remove").clicked();
     if removed {
         Some(RowAction::Remove)
     } else if open {
@@ -648,6 +641,19 @@ mod tests {
         }
         assert_eq!(actual, expected);
         assert_eq!(files, ["workspaces.lock", "workspaces.txt"]);
+    }
+
+    #[test]
+    fn workspace_rows_do_not_overlap() {
+        egui::__run_test_ui(|ui| {
+            theme::apply(ui.ctx());
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let top = ui.cursor().top();
+            for name in ["one", "two", "three"] {
+                workspace_row(ui, Path::new(name));
+            }
+            assert_eq!(ui.cursor().top() - top, 3.0 * (52.0 + 2.0));
+        });
     }
 
     #[test]

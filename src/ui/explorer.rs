@@ -266,7 +266,7 @@ pub(super) fn session_list(
     ui: &mut egui::Ui,
     sessions: &[Session],
     root: &Path,
-    refresh: Result<Option<SystemTime>, &ScanError>,
+    scanned: Result<bool, &ScanError>,
     selected: &mut Option<Selection>,
     list: &mut List,
 ) {
@@ -312,18 +312,18 @@ pub(super) fn session_list(
     list.filters.show(ui, sessions);
     ui.add_space(theme::S3);
     let root_text = root.to_string_lossy();
-    let message = match refresh {
+    let message = match scanned {
         Err(ScanError::UnreadableFolder) => Some((
             icons::ALERT,
             "Folder not readable",
             Some(root_text.as_ref()),
         )),
         Err(ScanError::Disconnected) => Some((icons::ALERT, "Refresh error", None)),
-        Ok(None) => Some((icons::LOADER, "Scanning", None)),
-        Ok(Some(_)) if sessions.is_empty() => {
+        Ok(false) => Some((icons::LOADER, "Scanning", None)),
+        Ok(true) if sessions.is_empty() => {
             Some((icons::INBOX, "No sessions found", Some(root_text.as_ref())))
         }
-        Ok(Some(_)) => None,
+        Ok(true) => None,
     };
     if let Some((icon, title, detail)) = message {
         widgets::empty_state(ui, icon, title, detail);

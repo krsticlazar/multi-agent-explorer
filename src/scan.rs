@@ -4,13 +4,16 @@ use crate::{
     model::{ProcState, Provider, Session, TurnState},
     proc::{Processes, Tracking, worktree_roots},
     starter::{StarterReader, TaskEntry},
-    store::{file_metadata, tail_lines},
+    store::{file_metadata, is_compressed, tail_lines},
 };
 use std::{
     collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver, Sender},
+    sync::{
+        Mutex,
+        mpsc::{self, Receiver, Sender},
+    },
     thread,
     time::{Duration, Instant, SystemTime},
 };
@@ -110,6 +113,15 @@ impl Tail {
     }
 
     fn update(&mut self, home: &Path, path: &Path, roots: &HashSet<PathBuf>) -> Option<Session> {
+        // Compressed sessions of other projects are most of a store and never change folder.
+        if is_compressed(path)
+            && self
+                .first_cwd
+                .as_deref()
+                .is_some_and(|cwd| !matches_root(cwd, roots))
+        {
+            return None;
+        }
         self.read = Source::default();
         let metadata = self.read.file(home, path)?;
         if self.read.check(self.continuity.check(path, &metadata))? {
@@ -182,7 +194,6 @@ pub struct Scanner {
     discovered: Option<Instant>,
     claude_home: Option<PathBuf>,
     codex_home: Option<PathBuf>,
-    history_cursor: Option<usize>,
     rollouts: codex::Rollouts,
     files: HashMap<PathBuf, Tail>,
     names: codex::Names,
@@ -223,7 +234,6 @@ impl Scanner {
             discovered: None,
             claude_home,
             codex_home,
-            history_cursor: None,
             rollouts: codex::Rollouts::default(),
             files: HashMap::new(),
             names: codex::Names::default(),
@@ -292,7 +302,7 @@ impl Scanner {
             .discovered
             .is_none_or(|time| now - time >= Duration::from_secs(10))
         {
-            self.discover(&starter.tasks, &processes.resume_ids);
+            self.discover();
             self.discovered = Some(now);
         }
 
@@ -311,13 +321,18 @@ impl Scanner {
         let mut cli = HashSet::new();
         let mut exec = HashSet::new();
         let mut attempts = HashMap::new();
-        for (path, tail) in &mut self.files {
-            let (home, source) = match tail.transcript {
-                Transcript::Claude(_) => (self.claude_home.as_deref(), &self.claude_read),
-                Transcript::Codex(_) => (self.codex_home.as_deref(), &self.codex_read),
+        let updated = update_all(
+            &mut self.files,
+            self.claude_home.as_deref(),
+            self.codex_home.as_deref(),
+            &self.roots,
+        );
+        for (tail, session) in updated {
+            let source = match tail.transcript {
+                Transcript::Claude(_) => &self.claude_read,
+                Transcript::Codex(_) => &self.codex_read,
             };
-            let Some(mut session) = home.and_then(|home| tail.update(home, path, &self.roots))
-            else {
+            let Some(mut session) = session else {
                 if tail.read.failed() {
                     source.fail();
                 }
@@ -343,6 +358,13 @@ impl Scanner {
                     claude.insert(id, session);
                 }
                 Provider::Codex => {
+                    // Two files can carry one thread; the newer one describes it.
+                    if codex
+                        .get(&session.id)
+                        .is_some_and(|other: &Session| other.last_activity > session.last_activity)
+                    {
+                        continue;
+                    }
                     if let Some(name) = self.names.entries.get(&session.id) {
                         session.name.get_or_insert_with(|| name.clone());
                     }
@@ -460,7 +482,7 @@ impl Scanner {
         sessions
     }
 
-    fn discover(&mut self, tasks: &[TaskEntry], resume_ids: &HashSet<String>) {
+    fn discover(&mut self) {
         // Rebuild from what discovery sees now, so deleted or aged-out files drop out like on a fresh start.
         let mut old = std::mem::take(&mut self.files);
         if let Some(home) = &self.claude_home {
@@ -473,7 +495,14 @@ impl Scanner {
         }
         if let Some(home) = &self.codex_home {
             self.rollouts.discover(home, &self.codex_read);
-            self.discover_codex(&mut old, tasks, resume_ids);
+            for path in self.rollouts.files() {
+                let tail = old
+                    .remove(path)
+                    .unwrap_or_else(|| Tail::new(Provider::Codex, path));
+                self.files.insert(path.clone(), tail);
+            }
+            self.codex_read
+                .check(self.names.refresh(home, &self.codex_read));
             // An incomplete listing is not evidence of deletion. Keep the
             // previous tails until a successful discovery can prune them.
             if self.codex_read.failed() {
@@ -484,73 +513,38 @@ impl Scanner {
             }
         }
     }
+}
 
-    fn discover_codex(
-        &mut self,
-        old: &mut HashMap<PathBuf, Tail>,
-        tasks: &[TaskEntry],
-        resume_ids: &HashSet<String>,
-    ) {
-        let Some(home) = &self.codex_home else {
-            return;
-        };
-        let ids = tasks
-            .iter()
-            .filter_map(|task| task.thread_id.as_deref())
-            .chain(resume_ids.iter().map(String::as_str));
-        let historical = ids.filter_map(|id| self.rollouts.find_rollout(id));
-        // Check all historical mtimes on cold start, then rotate through
-        // older files in bounded batches. Keep known in-scope tails warm.
-        let mut count = 0;
-        let wall = self.wall_now();
-        let cursor = self.history_cursor;
-        let older = self
-            .rollouts
-            .older(14)
-            .filter(|path| {
-                let i = count;
-                count += 1;
-                // A read can fail before we learn the cwd. Retry it even
-                // after the rotating batch has advanced past this path.
-                let retained = old.get(*path).is_some_and(|tail| {
-                    tail.read.failed()
-                        || tail
-                            .first_cwd
-                            .as_deref()
-                            .is_some_and(|cwd| matches_root(cwd, &self.roots))
-                });
-                if !retained && cursor.is_some_and(|start| !(start..start + 128).contains(&i)) {
-                    return false;
-                }
-                let read = Source::default();
-                let active = read.file(home, path).is_some_and(|meta| {
-                    retained
-                        || read.check(meta.modified()).is_some_and(|t| {
-                            wall.duration_since(t).unwrap_or_default()
-                                < Duration::from_secs(14 * 86400)
-                        })
-                });
-                if read.failed() {
-                    self.codex_read.fail();
-                    return retained;
-                }
-                active
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        let next = cursor.map_or(0, |c| c + 128);
-        if !self.codex_read.failed() {
-            self.history_cursor = Some(if next >= count { 0 } else { next });
+/// Updates every tail on a few threads: the first look at a big store is mostly decompression.
+fn update_all<'a>(
+    files: &'a mut HashMap<PathBuf, Tail>,
+    claude_home: Option<&Path>,
+    codex_home: Option<&Path>,
+    roots: &HashSet<PathBuf>,
+) -> Vec<(&'a mut Tail, Option<Session>)> {
+    let workers = thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    let queue = Mutex::new(files.iter_mut());
+    let work = || {
+        let mut done = Vec::new();
+        loop {
+            let Some((path, tail)) = queue.lock().unwrap().next() else {
+                return done;
+            };
+            let home = match tail.transcript {
+                Transcript::Claude(_) => claude_home,
+                Transcript::Codex(_) => codex_home,
+            };
+            let session = home.and_then(|home| tail.update(home, path, roots));
+            done.push((tail, session));
         }
-        for path in self.rollouts.recent(14).chain(historical).chain(&older) {
-            self.files.entry(path.clone()).or_insert_with(|| {
-                old.remove(path)
-                    .unwrap_or_else(|| Tail::new(Provider::Codex, path))
-            });
-        }
-        self.codex_read
-            .check(self.names.refresh(home, &self.codex_read));
-    }
+    };
+    thread::scope(|scope| {
+        let threads: Vec<_> = (0..workers).map(|_| scope.spawn(work)).collect();
+        threads
+            .into_iter()
+            .flat_map(|thread| thread.join().unwrap())
+            .collect()
+    })
 }
 
 fn admit_children(sessions: &mut HashMap<String, Session>, pending: Vec<Session>) {
@@ -753,7 +747,6 @@ fn worker_state(current: ProcState, task: &TaskEntry, processes: &Processes) -> 
 pub struct Snapshot<T> {
     pub sessions: Vec<Session>,
     pub plan: Option<T>,
-    pub time: SystemTime,
     pub finished: Instant,
     pub errors: Vec<&'static str>,
 }
@@ -762,6 +755,7 @@ pub fn run<T: Send + 'static>(
     root: PathBuf,
     interval: Duration,
     read_plan: fn(&Path) -> Option<T>,
+    wake: impl Fn() + Send + 'static,
 ) -> (Receiver<Option<Snapshot<T>>>, Sender<()>) {
     let (tx, rx) = mpsc::sync_channel(1);
     let (cancel, stop) = mpsc::channel();
@@ -780,12 +774,13 @@ pub fn run<T: Send + 'static>(
                 Snapshot {
                     sessions,
                     plan,
-                    time: SystemTime::now(),
                     finished: Instant::now(),
                     errors: std::mem::take(&mut scanner.errors),
                 }
             });
-            tx.send(result).is_ok()
+            let sent = tx.send(result).is_ok();
+            wake();
+            sent
         });
     });
     (rx, cancel)
@@ -1031,96 +1026,80 @@ mod tests {
     }
 
     #[test]
-    fn discovery_keeps_one_warm_tail_and_finds_old_appends() {
+    fn discovery_finds_old_and_compressed_rollouts_and_keeps_tails_warm() {
         let home = std::env::temp_dir().join(format!("max-days-{}", std::process::id()));
         let days = home.join("sessions/2026/01");
-        for i in 1..=15 {
+        for i in 1..=30 {
             fs::create_dir_all(days.join(format!("{i:02}"))).unwrap();
         }
-        let path = days.join("01/rollout-2026-01-01T12-00-00-id.jsonl");
-        fs::write(
-            &path,
-            "{\"type\":\"session_meta\",\"payload\":{\"id\":\"id\",\"cwd\":\"demo\"}}\n",
-        )
-        .unwrap();
+        let old = SystemTime::now() - Duration::from_secs(200 * 86400);
+        let write = |path: &Path, bytes: &[u8]| {
+            fs::write(path, bytes).unwrap();
+            let file = fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(old).unwrap();
+        };
+        let rows = |id: &str, cwd: &str| {
+            format!(
+                "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"cwd\":\"{cwd}\"}}}}\n\
+                 {{\"type\":\"task_complete\",\"payload\":{{}}}}\n"
+            )
+        };
+        let zstd = |text: String| zstd::encode_all(text.as_bytes(), 1).unwrap();
+        let plain = days.join("01/rollout-2026-01-01T12-00-00-plain.jsonl");
+        write(&plain, rows("plain", "demo").as_bytes());
+        let packed = days.join("02/rollout-2026-01-02T12-00-00-packed.jsonl.zst");
+        write(&packed, &zstd(rows("packed", "demo")));
+        let away = days.join("02/rollout-2026-01-02T12-00-00-away.jsonl.zst");
+        write(&away, &zstd(rows("away", "elsewhere")));
         let mut scanner = Scanner::new(&home);
         scanner.claude_home = None;
         scanner.codex_home = Some(home.clone());
         scanner.roots = HashSet::from([PathBuf::from("demo")]);
-        scanner.discover(&[], &HashSet::new());
-        assert!(scanner.files.contains_key(&path));
-        let recent = days.join("15/rollout-2026-01-15T12-00-00-recent.jsonl");
-        fs::copy(&path, &recent).unwrap();
-        let tasks = [TaskEntry {
-            thread_id: Some("recent".into()),
-            ..Default::default()
-        }];
-        let ids = HashSet::from(["recent".into()]);
-        scanner.discover(&tasks, &ids);
-        for (p, tail) in &mut scanner.files {
-            assert!(tail.update(&home, p, &scanner.roots).is_some());
-        }
-        scanner.discover(&tasks, &ids);
-        let length = fs::metadata(&recent).unwrap().len();
-        assert_eq!(scanner.files[&recent].offset, length);
-        for i in 16..=30 {
-            fs::create_dir_all(days.join(format!("{i:02}"))).unwrap();
-        }
-        scanner.discover(&[], &HashSet::new());
-        assert_eq!(scanner.files[&recent].offset, length);
-        // A failed listing must not evict a warm thread outside the next
-        // historical batch, even when it has aged out of the cold scan.
-        fs::File::options()
-            .write(true)
-            .open(&path)
-            .unwrap()
-            .set_modified(SystemTime::now() - Duration::from_secs(20 * 86400))
-            .unwrap();
+        let ids = |scanner: &mut Scanner, now| {
+            let sessions = scanner.snapshot(&Processes::default(), now);
+            assert!(!scanner.errors.contains(&"Codex"));
+            assert!(sessions.iter().all(|s| s.turn_state == TurnState::Done));
+            sessions.into_iter().map(|s| s.id).collect::<Vec<_>>()
+        };
+        let now = Instant::now();
+        assert_eq!(ids(&mut scanner, now), ["packed", "plain"]);
+        assert!(scanner.files[&packed].polled.is_some(), "reads it once");
+
+        // A failed listing must not evict warm tails.
+        let length = fs::metadata(&plain).unwrap().len();
         let sessions = home.join("sessions");
         let backup = home.join("backup");
         fs::rename(&sessions, &backup).unwrap();
         fs::write(&sessions, "unreadable listing").unwrap();
-        let now = Instant::now();
-        scanner.snapshot(&Processes::default(), now);
+        scanner.snapshot(&Processes::default(), now + Duration::from_secs(10));
         fs::remove_file(&sessions).unwrap();
         fs::rename(&backup, &sessions).unwrap();
         assert!(scanner.errors.contains(&"Codex"));
-        scanner.history_cursor = Some(128);
-        scanner.snapshot(&Processes::default(), now + Duration::from_secs(5));
-        assert!(!scanner.errors.contains(&"Codex"));
-        assert!(
-            scanner.files.contains_key(&path),
-            "lost warm historical tail"
+        assert_eq!(scanner.files[&plain].offset, length);
+        assert_eq!(
+            ids(&mut scanner, now + Duration::from_secs(15)),
+            ["packed", "plain"]
         );
-        assert_eq!(scanner.files[&recent].offset, length);
-        let cold = Tail::new(Provider::Codex, &path);
-        cold.read.fail();
-        scanner.files.insert(path.clone(), cold);
-        scanner.history_cursor = Some(128);
-        scanner.snapshot(&Processes::default(), now + Duration::from_secs(15));
-        assert_eq!(scanner.files[&path].first_cwd.as_deref(), Some("demo"));
-        // Use the same cached day listing through a failed metadata check,
-        // recovery, then actual deletion.
-        let rediscover = |scanner: &mut Scanner| {
-            scanner.codex_read = Source::default();
-            let mut old = std::mem::take(&mut scanner.files);
-            scanner.discover_codex(&mut old, &[], &HashSet::new());
-        };
-        fs::remove_file(&recent).unwrap();
-        fs::create_dir(&recent).unwrap();
-        rediscover(&mut scanner);
-        assert!(scanner.codex_read.failed());
-        assert_eq!(scanner.files[&recent].offset, length);
-        fs::remove_dir(&recent).unwrap();
-        fs::copy(&path, &recent).unwrap();
-        rediscover(&mut scanner);
-        assert!(!scanner.codex_read.failed());
-        assert!(scanner.files.contains_key(&recent));
-        fs::remove_file(&recent).unwrap();
-        rediscover(&mut scanner);
-        assert!(!scanner.codex_read.failed());
-        scanner.discover(&[], &HashSet::new());
-        assert!(!scanner.files.contains_key(&recent));
+        assert_eq!(scanner.files[&plain].offset, length);
+
+        // Codex converts the plain file; both forms may exist for a moment.
+        let converted = plain.with_extension("jsonl.zst");
+        write(&converted, &zstd(rows("plain", "demo")));
+        ids(&mut scanner, now + Duration::from_secs(25));
+        assert!(scanner.files.contains_key(&plain) && !scanner.files.contains_key(&converted));
+        fs::remove_file(&plain).unwrap();
+        assert_eq!(
+            ids(&mut scanner, now + Duration::from_secs(35)),
+            ["packed", "plain"]
+        );
+        fs::remove_file(&packed).unwrap();
+        assert_eq!(ids(&mut scanner, now + Duration::from_secs(45)), ["plain"]);
+
+        // A damaged file is reported and does not hide the others.
+        write(&packed, b"not zstd");
+        let left = scanner.snapshot(&Processes::default(), now + Duration::from_secs(55));
+        assert_eq!(left.len(), 1);
+        assert!(scanner.errors.contains(&"Codex"));
         fs::remove_dir_all(home).unwrap();
     }
 
@@ -1449,7 +1428,10 @@ mod tests {
         let home = fixtures.join("home/.codex");
         let mut rollouts = codex::Rollouts::default();
         rollouts.discover(&home, &Source::default());
-        let rollout = rollouts.find_rollout(id).unwrap();
+        let rollout = rollouts
+            .files()
+            .find(|path| path.to_string_lossy().contains(id))
+            .unwrap();
         let session = Tail::new(Provider::Codex, rollout)
             .update(&home, rollout, &fixture_roots())
             .unwrap();

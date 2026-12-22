@@ -233,24 +233,13 @@ pub fn tint_active(ui: &mut Ui) {
     }
 }
 
-pub fn paint_lamp(painter: &Painter, center: Pos2, color: Color32, pulse: Option<f32>) {
-    if let Some(p) = pulse {
-        painter.circle_stroke(
-            center,
-            3.0 + 4.0 * p,
-            Stroke::new(1.0, color.gamma_multiply((1.0 - p) * 0.6)),
-        );
-    }
+pub fn paint_lamp(painter: &Painter, center: Pos2, color: Color32) {
     painter.circle_filled(center, 3.0, color);
 }
 
 pub fn lamp(ui: &mut Ui, color: Color32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-    paint_lamp(ui.painter(), rect.center(), color, None);
-}
-
-fn status_pulse(ui: &Ui, status: Status) -> Option<f32> {
-    (status == Status::Running).then(|| motion::pulse(ui.ctx()))
+    paint_lamp(ui.painter(), rect.center(), color);
 }
 
 pub fn status_pill(ui: &mut Ui, status: Status) -> Response {
@@ -261,15 +250,9 @@ pub fn status_pill(ui: &mut Ui, status: Status) -> Response {
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, label));
     if ui.is_rect_visible(rect) {
-        let pulse = status_pulse(ui, status);
         let painter = ui.painter();
         painter.rect_filled(rect, theme::R_PILL, theme::status_tint(status));
-        paint_lamp(
-            painter,
-            pos2(rect.left() + 11.0, rect.center().y),
-            color,
-            pulse,
-        );
+        paint_lamp(painter, pos2(rect.left() + 11.0, rect.center().y), color);
         painter.galley(
             pos2(rect.left() + 20.0, rect.center().y - text.size().y / 2.0),
             text,
@@ -283,10 +266,8 @@ pub fn status_text(ui: &mut Ui, status: Status) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = theme::S1;
         let color = theme::status_color(status);
-        // The same lamp slot as a pill. A legend is a key, not a live session, so it never
-        // pulses: the Overview would otherwise repaint at 10 fps with nothing running.
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
-        paint_lamp(ui.painter(), rect.center(), color, None);
+        paint_lamp(ui.painter(), rect.center(), color);
         ui.label(RichText::new(status.label()).color(color));
     });
 }

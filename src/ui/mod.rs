@@ -12,13 +12,12 @@ mod widgets;
 use std::{
     path::PathBuf,
     sync::mpsc::{self, Receiver, TryRecvError},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 use eframe::egui::{self, Align, CentralPanel, Label, Layout, Panel, RichText};
 
 use crate::{
-    localtime,
     model::{Provider, Session, Status},
     scan,
     status::display_status,
@@ -64,7 +63,7 @@ pub struct App {
     partial: Vec<&'static str>,
     sessions: Vec<Session>,
     plan: Option<overview::PlanProgress>,
-    last_refresh: Option<SystemTime>,
+    scanned: bool,
     scan_error: Option<ScanError>,
     selected: Option<(Provider, String)>,
     filters: explorer::List,
@@ -72,8 +71,12 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(root: PathBuf) -> Self {
-        let (refreshes, cancel) = scan::run(root.clone(), REFRESH, overview::read_plan);
+    pub fn new(ctx: &egui::Context, root: PathBuf) -> Self {
+        let ctx = ctx.clone();
+        let (refreshes, cancel) =
+            scan::run(root.clone(), REFRESH, overview::read_plan, move || {
+                ctx.request_repaint();
+            });
         Self {
             root,
             refreshes,
@@ -83,7 +86,7 @@ impl App {
             partial: Vec::new(),
             sessions: Vec::new(),
             plan: None,
-            last_refresh: None,
+            scanned: false,
             scan_error: None,
             selected: None,
             filters: explorer::List::default(),
@@ -109,7 +112,9 @@ impl App {
     fn header(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                self.state_pill(ui);
+                if let Some(problem) = self.problem() {
+                    ui.colored_label(theme::FAILED, problem);
+                }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     // The project, not the app, is the title: users read it to see which folder is open.
                     ui.add(
@@ -153,49 +158,13 @@ impl App {
         });
     }
 
-    /// Capsule with the scan state (lamp and text) and the clock; "Last refresh" on hover.
-    fn state_pill(&self, ui: &mut egui::Ui) {
-        let (text, color) = if self.scan_error.is_some() {
-            ("Refresh error", theme::FAILED)
-        } else if stale(self.last_result.elapsed()) {
-            ("Stale", theme::FAILED)
-        } else if !self.partial.is_empty() {
-            ("Partial", theme::FAILED)
-        } else if self.last_refresh.is_some() {
-            ("Live", theme::RUNNING)
+    /// Shown only when the session data can no longer be trusted; a healthy scan stays silent.
+    fn problem(&self) -> Option<&'static str> {
+        if self.scan_error.is_some() {
+            Some("Refresh error")
         } else {
-            ("Scanning", theme::TEXT_TERTIARY)
-        };
-        right_aligned(ui, "pill", |ui| {
-            egui::Frame::new()
-                .fill(theme::CONTROL)
-                .stroke(egui::Stroke::new(1.0, theme::CONTROL_STROKE))
-                .corner_radius(theme::R_PILL)
-                .inner_margin(egui::Margin::symmetric(theme::M3, 0))
-                .show(ui, |ui| {
-                    // The 1 pt stroke sits outside the margin: the capsule is CONTROL_HEIGHT tall.
-                    ui.spacing_mut().interact_size.y = theme::CONTROL_HEIGHT - 2.0;
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = theme::S2;
-                        // No pulse: a pulsing header would repaint forever.
-                        widgets::lamp(ui, color);
-                        ui.label(RichText::new(text).color(color));
-                        if let Some(time) = self.last_refresh {
-                            let clock = |time| {
-                                let offset = localtime::utc_offset(time);
-                                localtime::clock(localtime::seconds(time, offset), offset)
-                            };
-                            // The UI repaints every second, so the current time ticks; the scan time is on hover.
-                            ui.label(
-                                RichText::new(clock(SystemTime::now()))
-                                    .monospace()
-                                    .color(theme::TEXT_SECONDARY),
-                            )
-                            .on_hover_text(format!("Last refresh {}", clock(time)));
-                        }
-                    });
-                });
-        });
+            (self.scanned && stale(self.last_result.elapsed())).then_some("Stale")
+        }
     }
 
     /// Right-to-left parent: the strip sits flush right.
@@ -210,7 +179,7 @@ impl App {
             }
         }
         let count = |value: usize| {
-            if self.scan_error.is_some() || self.last_refresh.is_none() {
+            if self.scan_error.is_some() || !self.scanned {
                 "n/a".to_owned()
             } else {
                 value.to_string()
@@ -254,7 +223,7 @@ impl eframe::App for App {
                         self.filters.invalidate();
                         self.sessions = snapshot.sessions;
                         self.plan = snapshot.plan;
-                        self.last_refresh = Some(snapshot.time);
+                        self.scanned = true;
                     }
                     self.scan_error = None;
                 }
@@ -266,7 +235,8 @@ impl eframe::App for App {
                 }
             }
         }
-        ctx.request_repaint_after(Duration::from_secs(1));
+        // The scanner wakes the window after each scan; this only catches a scanner that stopped.
+        ctx.request_repaint_after(REFRESH * 2);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -339,7 +309,7 @@ impl eframe::App for App {
                         ui,
                         &self.sessions,
                         &self.root,
-                        self.scan_error.as_ref().map_or(Ok(self.last_refresh), Err),
+                        self.scan_error.as_ref().map_or(Ok(self.scanned), Err),
                         &mut self.selected,
                         &mut self.filters,
                     );

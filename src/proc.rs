@@ -23,7 +23,6 @@ pub struct Processes {
     system: Option<System>,
     #[cfg(test)]
     synthetic_sampled: bool,
-    pub resume_ids: HashSet<String>,
     pids: HashMap<String, u32>,
     pub unreadable_exec_cwd: bool,
     /// Working folders and plain resume names of terminals without an exact thread id.
@@ -74,8 +73,7 @@ impl Processes {
                 if interactive_codex(process.name(), process.cmd()) {
                     // `codex resume <id>` names its thread; only id-less terminals need cwd matching.
                     if let Some(id) = resume_id(process.cmd()) {
-                        snapshot.pids.insert(id.clone(), process.pid().as_u32());
-                        snapshot.resume_ids.insert(id);
+                        snapshot.pids.insert(id, process.pid().as_u32());
                     } else if let Some(cwd) = process.cwd() {
                         snapshot
                             .interactive_cwds
@@ -102,8 +100,7 @@ impl Processes {
         };
         let args = &args[exec + 2..];
         if let Some(id) = resume_id(args) {
-            self.pids.insert(id.clone(), pid);
-            self.resume_ids.insert(id);
+            self.pids.insert(id, pid);
         }
         let Some(cwd) = cwd else {
             self.unreadable_exec_cwd = true;
@@ -545,8 +542,8 @@ mod tests {
         );
         assert!(
             processes
-                .resume_ids
-                .contains("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+                .pids
+                .contains_key("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
         );
         assert!(processes.unreadable_exec_cwd);
         let mut processes = Processes::default();

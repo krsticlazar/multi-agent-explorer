@@ -129,14 +129,29 @@ pub fn read_line(reader: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<us
     }
 }
 
+/// Codex compresses older session files to `.jsonl.zst`.
+pub fn is_compressed(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "zst")
+}
+
 // The caller checks store ancestry before opening a file for tailing.
-pub fn tail_lines(
-    path: &Path,
+// Compressed files cannot be entered midway: they are read from the start on
+// every call, `offset` stays 0, and the caller skips unchanged files.
+pub fn tail_lines(path: &Path, offset: &mut u64, feed: impl FnMut(&str) -> bool) -> io::Result<()> {
+    let mut file = File::open(path)?;
+    if is_compressed(path) {
+        let decoder = zstd::Decoder::new(file)?;
+        return feed_lines(BufReader::new(decoder), &mut 0, feed);
+    }
+    file.seek(SeekFrom::Start(*offset))?;
+    feed_lines(BufReader::new(file), offset, feed)
+}
+
+fn feed_lines(
+    mut reader: impl BufRead,
     offset: &mut u64,
     mut feed: impl FnMut(&str) -> bool,
 ) -> io::Result<()> {
-    let mut reader = BufReader::new(File::open(path)?);
-    reader.seek(SeekFrom::Start(*offset))?;
     let mut line = Vec::new();
     loop {
         let read = read_line(&mut reader, &mut line)?;
