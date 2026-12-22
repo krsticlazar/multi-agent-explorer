@@ -181,7 +181,7 @@ Self-update (merged 2026-12-21, first released in v0.1.4)
 - The production minisign public key is in `RELEASE_PUBLIC_KEY` (`src/update/mod.rs`) from v0.1.4. The owner keeps the private key and signs each release (docs/RELEASING.md).
 - `release.yml` now checks the tag against the Cargo.toml version, signs `SHA256SUMS.txt` and publishes the release only after all assets are uploaded. It cannot run while Actions is billing-locked, so releases are made locally.
 
-Done on `fixes-0.1.5` (2026-12-22, not released)
+Done in v0.1.5 (branch `fixes-0.1.5`, merged 2026-12-22)
 - Codex sessions were missing for three reasons, all fixed: Codex now compresses older rollouts to `.jsonl.zst` (674 of 809 files on the owner's PC), MAX looked only at the newest 14 days, and a forked thread took the ID of its source because its file repeats that header. CineKros went from 0 to 214 sessions.
 - Compressed files are read once with `zstd` (the pure Rust `ruzstd` took 3x as long) on up to four threads. Conversation rows are recognized by prefix and not parsed.
 - Idle CPU with a project open fell from 4-7% to about 2% of one core: files of other projects are rechecked once a minute, folder listings no longer open every file, and the window repaints after a scan instead of every second.
@@ -208,6 +208,7 @@ Release history
 - v0.1.2 shipped for Windows only on 2026-12-21. It brings the GUI redesign: graphite theme, Inter and JetBrains Mono fonts, Lucide icons, motion, and Windows 11 Mica.
 - v0.1.3 shipped for Windows only on 2026-12-21. It adds collapsible subagent groups, a session list sized to its widest row, and meaningful session names from Claude titles and subagent metadata.
 - v0.1.4 shipped for Windows only on 2026-12-22. It adds the self-update: a startup check, signed releases, and an in-place update from the menu bar. It is the first release with an updater, so older versions must be replaced by hand once.
+- v0.1.5 is for Windows only, 2026-12-22. It shows the Codex sessions that earlier versions missed, uses less CPU, and fixes the workspace list. It is the first release that v0.1.4 can install by itself.
 
 ## Decisions
 - 2026-12-21: The owner approved one network exception: a startup update check against the GitHub releases API and downloads only after explicit approval. Libraries: `ureq` with native-tls (SChannel, OS trust store), `sha2`, `minisign-verify`, `windows-sys`; releases are signed with minisign (Ed25519). The `self_update` crate is not used: it cannot verify a signature on a raw exe and pulls in more crates. The owner created the production key on 2026-12-22; the public key is compiled in from v0.1.4.

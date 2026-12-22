@@ -8,9 +8,9 @@ MAX is a small desktop app in a single file. It only reads: it never starts, sto
 
 ## Download
 
-**[Get MAX v0.1.4 for Windows](https://github.com/krsticlazar/multi-agent-explorer/releases/tag/v0.1.4)** (x86-64)
+**[Get MAX v0.1.5 for Windows](https://github.com/krsticlazar/multi-agent-explorer/releases/tag/v0.1.5)** (x86-64)
 
-Download `max-0.1.4-windows-x86_64.exe` and open it. There is no installer. Windows may show a SmartScreen warning, because the file has no paid Windows certificate. To check the file first, compare the output of `Get-FileHash .\max-0.1.4-windows-x86_64.exe` with `SHA256SUMS.txt` from the same release.
+Download `max-0.1.5-windows-x86_64.exe` and open it. There is no installer. Windows may show a SmartScreen warning, because the file has no paid Windows certificate. To check the file first, compare the output of `Get-FileHash .\max-0.1.5-windows-x86_64.exe` with `SHA256SUMS.txt` from the same release.
 
 There are no Linux or macOS downloads yet. The code has paths for both, but they are not verified.
 
