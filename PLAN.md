@@ -164,14 +164,14 @@ Done on `astra-fixes` (2026-12-21)
 - `9041c7b` tests `Scanner::tick` end to end with synthetic process facts, roots and clocks across restart, including the one-hour boundary, a failed sample and discovery refresh. Live session count comparisons are separate checks.
 - `8c2b147` tests concurrent workspace additions and removals with 24 threads synchronized by a barrier, using an isolated temporary config directory.
 
-Done on `gui-redesign` (2026-12-21, not merged)
+Done on `gui-redesign` (2026-12-21, shipped in v0.1.2)
 - Visual redesign to docs/DESIGN.md: a design system in `src/ui/` (theme tokens, fonts, Lucide icons, motion, widgets) used by every screen. Graphite backdrop with glass panels, one periwinkle accent, Inter and JetBrains Mono (OFL) and a Lucide subset (ISC) bundled in `assets/fonts/`.
 - Session rows show tree rails with elbows for subagents, status pills, animated hover and selection; details are grouped into sections; the overview uses glass cards; the launcher has the app icon, a scrollable workspace card and an empty state. Behavior, wording, filters, tree order and virtualization are unchanged; `--dump` output matches main.
 - Motion: hover, press, selection, tab slide and panel fades through `motion.rs`, repainting only while they move. Running lamps breathe at 10 fps only while one is on screen (release build: 4.06% of one core idle without a Running lamp vs 4.01% on main; 7.19% vs 4.22% with one).
 - Windows 11 Mica behind a translucent backdrop (`window-vibrancy`), with an opaque fallback and an opaque-window retry at startup.
 - Project skills vendored for Claude Code and Codex: frontend-design (Apache-2.0) and egui, egui-ui-design, egui-review, egui-kittest (MIT AND BSD-3-Clause) in `.claude/skills/` and `.agents/skills/`.
 
-Done on `collapse-subagents` (2026-12-21, not merged)
+Done on `collapse-subagents` (2026-12-21, shipped in v0.1.3)
 - Subagent groups in the Sessions list collapse behind a chevron, collapsed by default. A collapsed parent shows the count of hidden sessions and, if any is Running, a Running lamp with the running count. Expand all / Collapse all sits next to the search field.
 - Search and filters force every group open, so matches always show; the user's own collapse state returns when they are cleared. Collapse state is memory-only. The pure `shown_rows` in `src/ui/explorer.rs` computes the shown rows and counts and is unit tested.
 - Meaningful session names: Claude subagents use `description` and a non-default `agentType` from `agent-<id>.meta.json`; main Claude sessions use the live name, then the transcript's `custom-title`, then `ai-title`; unnamed role-less `codex exec` threads read "codex exec <short id>". Short-id fallbacks stay.
