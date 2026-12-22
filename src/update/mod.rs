@@ -877,9 +877,12 @@ mod tests {
                 sums_url: format!("{origin}/sums"),
                 signature_url: format!("{origin}/sig"),
             };
-            let dir = std::env::temp_dir().join(format!("max-update-test-{}", std::process::id()));
+            // Per server port, because tests that share a folder race to create and remove it.
+            let port = origin.rsplit(':').next().unwrap();
+            let dir =
+                std::env::temp_dir().join(format!("max-update-test-{}-{port}", std::process::id()));
             fs::create_dir_all(&dir).unwrap();
-            let staging = dir.join(format!("{}.update-new", origin.rsplit(':').next().unwrap()));
+            let staging = dir.join("max.exe.update-new");
             fs::write(&staging, b"leftover").unwrap();
             let steps = RefCell::new(Vec::new());
             let result = download(&endpoints_at(&origin, key), &release, &staging, &|p| {
