@@ -186,16 +186,12 @@ impl Launcher {
         // A centered 600 pt column reads as a start page, not a stretched form.
         let width = ui.available_width().min(600.0);
         ui.add_space(theme::S6);
-        egui::ScrollArea::vertical()
-            .auto_shrink(false)
-            .show(ui, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.set_max_width(width);
-                    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                        self.column(ui);
-                    });
-                });
+        ui.vertical_centered(|ui| {
+            ui.set_max_width(width);
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                self.column(ui);
             });
+        });
     }
 
     fn column(&mut self, ui: &mut egui::Ui) {
@@ -241,15 +237,28 @@ impl Launcher {
                 Some("Open a project folder to start monitoring it."),
             );
         } else {
+            // Only the rows scroll, so leave room for the buttons and the path below the card.
+            let below = 2.0 * theme::S6
+                + theme::CONTROL_HEIGHT
+                + ui.text_style_height(&egui::TextStyle::Small)
+                + 3.0 * ui.spacing().item_spacing.y;
             widgets::glass(ui, egui::Margin::same(theme::M2), |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                for (index, folder) in self.workspaces.clone().into_iter().enumerate() {
-                    match workspace_row(ui, &folder) {
-                        Some(RowAction::Open) => self.open(folder),
-                        Some(RowAction::Remove) => remove = Some(index),
-                        None => {}
-                    }
-                }
+                // Show the bar without hovering, as the sign that there are more rows.
+                ui.spacing_mut().scroll.dormant_handle_opacity = 0.35;
+                egui::ScrollArea::vertical()
+                    .id_salt("workspaces_scroll")
+                    .auto_shrink([false, true])
+                    .max_height(ui.available_height() - f32::from(theme::M2) - below)
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        for (index, folder) in self.workspaces.clone().into_iter().enumerate() {
+                            match workspace_row(ui, &folder) {
+                                Some(RowAction::Open) => self.open(folder),
+                                Some(RowAction::Remove) => remove = Some(index),
+                                None => {}
+                            }
+                        }
+                    });
             });
         }
         if let Some(index) = remove {
@@ -266,11 +275,8 @@ impl Launcher {
         });
         if let Some(path) = list_path() {
             ui.add_space(theme::S6);
-            ui.label(
-                RichText::new(format!("List file: {}", path.display()))
-                    .small()
-                    .color(theme::TEXT_TERTIARY),
-            );
+            let text = RichText::new(format!("List file: {}", path.display()));
+            ui.add(Label::new(text.small().color(theme::TEXT_TERTIARY)).truncate());
         }
     }
 }
@@ -338,8 +344,12 @@ fn workspace_row(ui: &mut egui::Ui, folder: &Path) -> Option<RowAction> {
             .max_rect(remove_rect)
             .layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
-    let removed = widgets::ghost_button(&mut remove_ui, Some(icons::TRASH), "Remove").clicked();
-    if removed {
+    let remove = widgets::ghost_button(&mut remove_ui, Some(icons::TRASH), "Remove");
+    // Tab can reach a row that is scrolled out of view.
+    if response.gained_focus() || remove.gained_focus() {
+        ui.scroll_to_rect(rect, None);
+    }
+    if remove.clicked() {
         Some(RowAction::Remove)
     } else if open {
         Some(RowAction::Open)
@@ -655,6 +665,71 @@ mod tests {
             }
             assert_eq!(ui.cursor().top() - top, 3.0 * (52.0 + 2.0));
         });
+    }
+
+    #[test]
+    fn a_long_list_keeps_the_buttons_in_the_window() {
+        egui::__run_test_ui(|ui| {
+            let mut bottom = |rows: usize| {
+                let mut launcher = Launcher::new(ui.ctx(), None, false, false);
+                launcher.workspaces = (0..rows).map(|i| format!("project-{i}").into()).collect();
+                let window = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(680.0, 400.0));
+                let builder = egui::UiBuilder::new().id_salt(rows).max_rect(window);
+                let used = ui.scope_builder(builder, |ui| launcher.list(ui)).response;
+                used.rect.bottom() - window.bottom()
+            };
+            assert!(bottom(40) <= 0.0);
+            // A short list takes only the space it needs.
+            assert!(bottom(1) < bottom(40) - 52.0);
+        });
+    }
+
+    #[test]
+    fn wheel_and_tab_scroll_the_list() {
+        let ctx = egui::Context::default();
+        let mut launcher = Launcher::new(&ctx, None, false, false);
+        launcher.workspaces = (0..40).map(|i| format!("project-{i}").into()).collect();
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(680.0, 400.0));
+        // The position of the focused button after a few frames, so that scrolling can settle.
+        let mut after = |event: egui::Event| {
+            for i in 0..12 {
+                let input = egui::RawInput {
+                    screen_rect: Some(window),
+                    time: Some(ctx.input(|input| input.time) + 0.1),
+                    events: if i == 0 {
+                        vec![event.clone()]
+                    } else {
+                        Vec::new()
+                    },
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| launcher.list(ui));
+                output.textures_delta.clear(); // egui asserts that nobody drops them unseen
+            }
+            let id = ctx.memory(|memory| memory.focused());
+            id.and_then(|id| ctx.read_response(id)).map(|r| r.rect)
+        };
+        let tab = egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        after(egui::Event::PointerMoved(window.center()));
+        let first = after(tab.clone()).unwrap();
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -60.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        };
+        assert!(after(wheel).unwrap().top() < first.top() - 30.0);
+        for _ in 0..6 {
+            let focused = after(tab.clone()).unwrap();
+            assert!(window.contains_rect(focused), "{focused:?}");
+        }
     }
 
     #[test]

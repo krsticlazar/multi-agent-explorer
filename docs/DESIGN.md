@@ -279,7 +279,10 @@ title `Workspaces` and one line of secondary text, then a glass card with a
 missing folder reads `(missing)` and cannot be opened. Hovered rows fade in
 `ROW_HOVER`; the whole row opens the folder. Below sit the primary **Open folder...** and
 the secondary **Add folder...**, then the list file path in Small tertiary
-text. With no workspaces, the card is replaced by an empty state.
+text. When the list is longer than the window, only the rows inside the card
+scroll: the title, the buttons and the path stay in place, and a thin scroll
+bar shows without hovering. With no workspaces, the card is replaced by an
+empty state.
 
 ## Glass levels
 

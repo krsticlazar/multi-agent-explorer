@@ -196,6 +196,9 @@ Done in v0.1.6 (branch `nested-0.1.6`, 2026-12-22)
 - After an update, an exe that still has a release file name is renamed to the new version, and the footer shows the version. Before, `max-0.1.4-windows-x86_64.exe` kept that name with 0.1.5 inside, which looked like a failed update. A name the user chose is kept. The new version renames itself once the old process is gone, so rollback is unchanged.
 - A Claude subagent copied into a continued session no longer jumps between the two parents.
 
+Done on `launcher-scroll-0.1.7` (2026-12-22, not merged, not released)
+- On the start page only the workspace rows scroll. The title, the buttons and the list path stay in the window, and the scroll bar shows without hovering. Before, the whole page scrolled without a visible bar, so a long list hid **Open folder...** and **Add folder...**. Tab brings a hidden row into view.
+
 Open after v0.1.6
 - Tested live with ten parallel labeled runs (all nested, each status matched the end time Codex recorded) and earlier with a run that had its own subagent. Not tested yet: a full Orchestrator run in a real project.
 - The bootstrap templates in multi-agent-project-starter do not add the label yet. That repository's own agents do it from a local brief; MAX does not depend on it.
