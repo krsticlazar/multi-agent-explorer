@@ -101,7 +101,8 @@ impl Launcher {
 
     /// A separate process with its own scanner, so two windows can watch two workspaces.
     fn new_window(&mut self) {
-        let spawned = env::current_exe().and_then(|exe| std::process::Command::new(exe).spawn());
+        let spawned =
+            crate::update::current_exe().and_then(|exe| std::process::Command::new(exe).spawn());
         if let Err(error) = spawned {
             self.error = Some(format!("Could not open a new window: {error}"));
         }

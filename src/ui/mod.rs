@@ -263,8 +263,9 @@ impl eframe::App for App {
                     );
                     ui.label(
                         RichText::new(format!(
-                            "Local monitoring · Read-only · Refresh {} s",
-                            REFRESH.as_secs()
+                            "Local monitoring · Read-only · Refresh {} s · v{}",
+                            REFRESH.as_secs(),
+                            crate::update::CURRENT
                         ))
                         .small()
                         .color(theme::TEXT_TERTIARY),

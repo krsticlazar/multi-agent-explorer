@@ -26,6 +26,15 @@ use sha2::{Digest, Sha256};
 /// The running version; the only version source.
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 
+/// The path of the running exe, also after an update renamed it. Use this instead of
+/// `std::env::current_exe`.
+pub fn current_exe() -> std::io::Result<std::path::PathBuf> {
+    let exe = std::env::current_exe();
+    #[cfg(windows)]
+    let exe = exe.map(windows::renamed);
+    exe
+}
+
 /// Minisign Ed25519 public key (the base64 line of `minisign.pub`) that signs `SHA256SUMS.txt`.
 /// The private half stays with the owner (docs/RELEASING.md). With an empty key, release builds
 /// never check for updates and make no network request.
@@ -360,7 +369,7 @@ fn install_at(
     if endpoints.key.is_empty() {
         return Err("This build has no update key, so it cannot verify an update.".to_owned());
     }
-    let exe = std::env::current_exe().map_err(|e| format!("MAX cannot find its own file: {e}"))?;
+    let exe = current_exe().map_err(|e| format!("MAX cannot find its own file: {e}"))?;
     let _lock = windows::lock(&exe)?;
     let staging = windows::staging_path(&exe);
     download(endpoints, release, &staging, progress)?;

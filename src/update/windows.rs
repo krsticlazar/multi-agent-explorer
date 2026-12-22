@@ -31,7 +31,7 @@ use windows_sys::Win32::{
     },
 };
 
-use super::{CURRENT, Progress};
+use super::{CURRENT, Progress, Version};
 
 /// Standard access right (winnt.h); the Storage_FileSystem feature that exports it is not enabled.
 const SYNCHRONIZE: u32 = 0x0010_0000;
@@ -52,6 +52,26 @@ fn sibling(exe: &Path, suffix: &str) -> PathBuf {
     name.push(".");
     name.push(suffix);
     exe.with_file_name(name)
+}
+
+/// `max-<other version>-windows-x86_64.exe` renamed to this version; `None` for any other name,
+/// because a name the user chose stays.
+fn versioned(exe: &Path) -> Option<PathBuf> {
+    let name = exe.file_name()?.to_str()?;
+    let version = name
+        .strip_prefix("max-")?
+        .strip_suffix("-windows-x86_64.exe")?;
+    (Version::parse(version)? != Version::current())
+        .then(|| exe.with_file_name(format!("max-{CURRENT}-windows-x86_64.exe")))
+}
+
+/// Where `exe` is now: Windows keeps reporting the path a process was started from, also after
+/// `confirm_started` renamed the file.
+pub fn renamed(exe: PathBuf) -> PathBuf {
+    match versioned(&exe) {
+        Some(new) if !exe.exists() && new.exists() => new,
+        _ => exe,
+    }
 }
 
 /// A Win32 handle closed on drop. Mutex and process handles may be closed from any thread.
@@ -259,7 +279,11 @@ fn other_pids(exe: &Path) -> Result<Vec<u32>, String> {
         .processes()
         .values()
         .filter(|process| process.pid().as_u32() != me)
-        .filter(|process| process.exe().is_some_and(|path| path_key(path) == wanted))
+        .filter(|process| {
+            process
+                .exe()
+                .is_some_and(|path| path_key(&renamed(path.to_path_buf())) == wanted)
+        })
         .map(|process| process.pid().as_u32())
         .collect())
 }
@@ -279,7 +303,7 @@ pub fn startup(updated: bool) -> Result<(), String> {
     if updated {
         return Ok(()); // the old process still holds the lock; it is waiting for this start
     }
-    let Ok(exe) = std::env::current_exe() else {
+    let Ok(exe) = super::current_exe() else {
         return Ok(());
     };
     let name = mutex_name(&exe);
@@ -303,18 +327,23 @@ fn remove_leftovers(exe: &Path) -> bool {
 }
 
 /// Called once the window exists, only in a process started with `--updated`: confirms the start
-/// to the old process, then removes the old exe on a short-lived thread once it can.
+/// to the old process, then, on a short-lived thread and once it can, removes the old exe and gives
+/// an exe with a release file name the name of this version.
 pub fn confirm_started() {
     let mut out = std::io::stdout();
     let _ = writeln!(out, "{STARTED_LINE}");
     let _ = out.flush();
-    let Ok(exe) = std::env::current_exe() else {
+    let Ok(exe) = super::current_exe() else {
         return;
     };
     // The old process keeps its image locked until it exits.
     thread::spawn(move || {
         for _ in 0..240 {
             if !remove_leftovers(&exe) {
+                // The old process is gone, so nothing can roll back to the old name any more.
+                if let Some(new) = versioned(&exe).filter(|new| !new.exists()) {
+                    let _ = fs::rename(&exe, new);
+                }
                 break;
             }
             thread::sleep(Duration::from_millis(250));
@@ -361,6 +390,26 @@ mod tests {
             assert_eq!(staging_path(&exe), dir.join(format!("{name}.update-new")));
             assert_eq!(old_path(&exe), dir.join(format!("{name}.update-old")));
         }
+    }
+
+    #[test]
+    fn only_a_release_file_name_follows_the_version() {
+        let dir = Dir::new("versioned");
+        let current = dir.file(&format!("max-{CURRENT}-windows-x86_64.exe"), "new");
+        let old = current.with_file_name("max-0.0.1-windows-x86_64.exe");
+        assert_eq!(versioned(&old).as_ref(), Some(&current));
+        for name in [
+            "max.exe",
+            "Agent Monitor.exe",
+            "max-0.0.1-windows-x86_64 (1).exe",
+        ] {
+            assert_eq!(versioned(&current.with_file_name(name)), None);
+        }
+        assert_eq!(versioned(&current), None);
+        // A process started under the old name finds the renamed file.
+        assert_eq!(renamed(old.clone()), current);
+        fs::write(&old, "old").unwrap();
+        assert_eq!(renamed(old.clone()), old);
     }
 
     #[test]
