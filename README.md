@@ -1,93 +1,105 @@
 # MAX (Multi-Agent Explorer)
 
-MAX is a small read-only desktop app that shows which Claude Code and Codex agents work in a project folder, how they relate, and what state they are in. It runs as a single executable.
+See every Claude Code and Codex session in a project folder: what is running, what is done, and which agent started which.
 
-MAX is not an AI harness and uses no tokens. It does not run or talk to any model. It sits between you and your agents and lets you watch a multi-session workflow in one place.
+![Illustration of the MAX session tree with one session selected](docs/images/sessions.png)
 
-![MAX Sessions tab with a session selected](docs/screenshot.png)
+MAX is a small desktop app in a single file. It only reads: it never starts, stops or messages an agent, never changes your project, and uses no AI tokens.
 
 ## Download
 
-[Release v0.1.4](https://github.com/krsticlazar/multi-agent-explorer/releases/tag/v0.1.4) provides **Windows x86-64 only**. Download `max-0.1.4-windows-x86_64.exe` and `SHA256SUMS.txt`. Compare the PowerShell output of `Get-FileHash .\max-0.1.4-windows-x86_64.exe` with the corresponding SHA-256 value before opening the executable.
+**[Get MAX v0.1.4 for Windows](https://github.com/krsticlazar/multi-agent-explorer/releases/tag/v0.1.4)** (x86-64)
 
-Linux and macOS builds remain unverified. For future releases that include Unix archives, download `max-<version>-<platform>.tar.gz` and its `.sha256` file. The platform names are `linux-x86_64`, `macos-aarch64` and `macos-x86_64`. Run `shasum -a 256 -c <archive>.sha256` from the download directory, then extract with `tar -xzf <archive>` in an empty directory and run `./max`.
+Download `max-0.1.4-windows-x86_64.exe` and open it. There is no installer. Windows may show a SmartScreen warning, because the file has no paid Windows certificate. To check the file first, compare the output of `Get-FileHash .\max-0.1.4-windows-x86_64.exe` with `SHA256SUMS.txt` from the same release.
 
-## Run
+There are no Linux or macOS downloads yet. The code has paths for both, but they are not verified.
 
-Start MAX and it opens on your workspace list.
+## What you see
 
-- Click a saved folder to open its dashboard, or choose **Open folder...**.
-- The **File** menu has New window (Ctrl+Shift+N), Open folder..., Open recent, Refresh workspace (F5), Close workspace and Exit.
-- **New window** starts a second, independent MAX window, so you can watch two workspaces side by side or on two monitors.
-- `max <folder>` opens that folder directly.
-- The list is a plain text file in the OS config folder (`%APPDATA%\max\workspaces.txt` on Windows), never inside a project.
+- **One session tree.** Claude Code and Codex together, newest first, with subagents and workers under the session that started them.
+- **Search and filters** by status, provider, model and role.
+- **Session details:** model, status, times, token usage, parent session and Git branch, plus a copyable resume command for Claude Code.
+- **Open in Codex** opens a Codex thread in the Codex desktop app.
+- **Overview:** status mix, token totals and progress from the project's `PLAN.md`.
+- **Roles and tasks** for projects that use the [multi-agent-project-starter](https://github.com/krsticlazar/multi-agent-project-starter).
 
-![Workspace list](docs/screenshot-launcher.png)
+The view refreshes every 5 seconds.
 
-An open folder has two tabs:
+## Your workspaces
 
-- **Sessions**: one tree of Claude Code and Codex sessions, newest first, with subagents and workers nested under their parent, plus search and filters. Selecting a session shows its details: model, IDs, status, times, token usage, parent and branch. Codex threads get an **Open in Codex** button that opens the thread in the Codex desktop app.
-- **Overview**: the status mix of all sessions, provider and task counts, token totals and PLAN.md progress.
+MAX opens on a list of your project folders. Click one to open it, or choose **Open folder...**.
 
-## What MAX reads
+![Illustration of the MAX workspace list](docs/images/workspaces.png)
 
-MAX reads Claude data from `~/.claude`, Codex data from `~/.codex`, and starter metadata from the project's `.runtime/` directory. MAX is read-only: it never writes to the monitored project or agent data, and it never starts, stops, resumes or messages agents. The only request MAX starts on its own is the update check described under [Privacy and network access](#privacy-and-network-access); a download happens only after you approve it. It ignores secrets and does not read credential files or `.env` files.
+- **File > New window** (Ctrl+Shift+N) opens a second window, for example to watch two projects side by side.
+- **F5** refreshes the open workspace.
+- `max <folder>` opens a folder straight from a terminal.
 
-## Automatic updates
-
-Windows x86-64 only. Other systems never check.
-
-On a normal start MAX checks whether a newer stable release exists. If one has the Windows exe, `SHA256SUMS.txt` and `SHA256SUMS.txt.minisig` as assets, an **Update available** control appears in the menu bar. Pre-releases, drafts, downgrades and releases missing an asset are ignored; MAX jumps straight to the latest release. If the check fails, you are offline, rate limited or already current, nothing is shown and MAX works as before.
-
-The dialog shows the current and latest version, the platform and the download size, with **Later**, **View release notes** and **Update & restart**. Nothing is downloaded before you click **Update & restart**. Then MAX:
-
-1. Downloads the exe to `<exe name>.update-new` next to the running exe (at most 64 MiB).
-2. Verifies the minisign (Ed25519) signature of `SHA256SUMS.txt` against a public key compiled into MAX, then the SHA-256 of the exe against the signed sums and, when GitHub provides one, against the asset digest.
-3. Only after both pass: closes the other MAX windows of the same exe path (a normal close request, never a kill; 15 seconds, otherwise it stops with an error and replaces nothing).
-4. Renames the running exe to `<exe name>.update-old`, moves the new file to the original path and file name (also if you renamed the exe), and starts it with `--updated` and the open workspace folder.
-5. Waits up to 30 seconds for the new process to confirm it started. If it does not, MAX stops that new process and restores the old exe. The new version deletes `<exe name>.update-old` once the old process has exited.
-
-A named mutex per exe path blocks a second update of the same exe and new starts while one runs. A read-only folder gives a clear error. There is no admin elevation, installer, service, scheduled task or helper exe, and nothing else is stored. Windows has no atomic replace for a running exe, so the swap is two renames; the rollback covers a failure between them. MAX does not touch `workspaces.txt`, Claude Code, Codex, terminals or any other process.
-
-Release signatures are checked against the public key in `src/update/mod.rs` (`RELEASE_PUBLIC_KEY`, see [docs/RELEASING.md](docs/RELEASING.md)). v0.1.3 and older have no updater, so replace them by hand once. Debug builds read the environment variables `MAX_UPDATE_SERVER` and `MAX_UPDATE_KEY` for local testing; release builds contain no such override.
-
-## Privacy and network access
-
-- On every normal GUI start, except `--dump` and the start right after an update, MAX makes one HTTPS GET to `https://api.github.com/repos/krsticlazar/multi-agent-explorer/releases/latest` on a background thread, which then ends.
-- There is no token, no polling and no telemetry. No data about agents, workspaces, sessions or files is sent. The headers are `User-Agent: max/<version>` and the usual Accept and API-version headers.
-- GitHub sees your IP address and normal request metadata.
-- A download starts only after you click **Update & restart**.
-- Everything else works offline. The monitoring itself uses no network.
-- HTTPS goes through the Windows certificate store (ureq with native-tls and SChannel). Other libraries used for updates: sha2, minisign-verify and windows-sys.
+The list is a plain text file outside your projects: `%APPDATA%\max\workspaces.txt` on Windows.
 
 ## Statuses
 
 | Status | Meaning |
 | --- | --- |
+| Running | The process is alive and working on a turn. |
+| Idle | The process is alive and its last turn is done. |
+| Completed | The last turn finished and the process has ended. |
+| Interrupted | The turn was aborted, or the process ended in the middle of it. |
 | Rate Limited | The latest event reports a usage or rate limit. |
 | Failed | The latest event failed. |
-| Running | The process is alive and a turn is in progress. |
-| Idle | The process is alive and its last turn is done. |
-| Completed, Partial, Blocked, Question, Failed | Status reported in `report.md`. |
-| Completed | The last turn finished and the process is known to be dead. |
-| Interrupted | The turn was explicitly aborted, or unfinished when its process is known dead. |
-| Unknown | No reliable status signal is available. |
+| Unknown | There is no reliable signal. |
+
+For starter projects, MAX also shows the status a worker wrote in its `report.md`: Completed, Partial, Blocked, Question or Failed.
+
+## Privacy
+
+- MAX reads `~/.claude`, `~/.codex` and the project's `.runtime/` folder and `PLAN.md`. It does not read credential files or `.env` files.
+- Nothing about your sessions, projects or files leaves your computer. There is no telemetry and no account.
+- The only automatic network request is one update check to GitHub at startup. Without a connection, MAX works the same.
+
+## Updates
+
+When a newer version exists, **Update available** appears in the menu bar. Nothing is downloaded until you click **Update & restart**. MAX then checks the release signature and the file's checksum, replaces itself and starts again. If the new version does not start, the old one is restored.
+
+Automatic updates work on Windows from v0.1.4. Replace v0.1.3 and older by hand once.
+
+<details>
+<summary>How the update works, step by step</summary>
+
+**The check.** On a normal start, MAX makes one HTTPS GET to `https://api.github.com/repos/krsticlazar/multi-agent-explorer/releases/latest`. It sends no token and no data about you, only `User-Agent: max/<version>` and the usual Accept and API-version headers. GitHub sees your IP address, as with any request. Drafts, pre-releases, older versions and incomplete releases are ignored, and a failed check shows nothing. There is no check with `--dump` or on the start right after an update.
+
+**The installation**, only after you click **Update & restart**:
+
+1. MAX downloads the new exe next to the running one as `<exe name>.update-new` (at most 64 MiB).
+2. It verifies the minisign (Ed25519) signature of `SHA256SUMS.txt` with a public key built into MAX, then the SHA-256 of the exe.
+3. It asks other MAX windows of the same exe to close. It never kills them; if one stays open for 15 seconds, the update stops and nothing is replaced.
+4. It renames the running exe to `<exe name>.update-old`, puts the new one in its place and starts it with the same folder open.
+5. If the new version does not confirm its start within 30 seconds, MAX stops it and restores the old exe. Otherwise the new version deletes the old file.
+
+Windows cannot swap a running exe in one step, so step 4 is two renames. A power cut exactly between them can leave the exe under its `.update-old` name.
+
+There is no administrator prompt, service, scheduled task or helper program. The public key is `RELEASE_PUBLIC_KEY` in `src/update/mod.rs`; [docs/RELEASING.md](docs/RELEASING.md) describes how releases are signed.
+
+</details>
 
 ## Build from source
 
-Install stable Rust. Linux needs a graphical session with OpenGL and a working XDG Desktop Portal file chooser (or Zenity). On Ubuntu, install the development packages used in CI before building.
-
-```sh
-sudo apt-get install libdbus-1-dev libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
-```
-
-Build from the repository root.
+Install stable Rust, then run this in the repository root:
 
 ```sh
 cargo build --release
 ```
 
-See the [multi-agent-project-starter](https://github.com/krsticlazar/multi-agent-project-starter).
+<details>
+<summary>Extra packages on Linux (not verified)</summary>
+
+You need a graphical session with OpenGL and a working XDG Desktop Portal file chooser, or Zenity. On Ubuntu:
+
+```sh
+sudo apt-get install libdbus-1-dev libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+```
+
+</details>
 
 ## License
 
