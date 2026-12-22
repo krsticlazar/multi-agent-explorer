@@ -26,15 +26,15 @@ The owner created the production key on 2026-12-22 and its public key is in `REL
 
 Run these from the repository root on Windows, in Git Bash (for `sha256sum`). `<ver>` is the version without `v`, for example `0.1.4`.
 
-1. Set `version = "<ver>"` in `Cargo.toml`, update `Cargo.lock` by building, and commit and push to `main`.
+1. On the version branch, set `version = "<ver>"` in `Cargo.toml`, update `Cargo.lock` by building, update the README download link and PLAN.md, and commit and push. `main` moves only in step 8.
 2. `cargo test`
-3. `cargo build --release`
-4. Copy the exe to its release name, in an empty folder so that only release files are listed:
+3. `cargo build --release`. A running MAX locks `target/release/max.exe`; then build with `--target-dir <other folder>` and copy the exe from there.
+4. Copy the exe to its release name, in an empty folder so that only release files are listed. The project uses `target/dist` and first moves the previous release to `target/dist-<old ver>`:
 
    ```sh
-   mkdir dist
-   cp target/release/max.exe dist/max-<ver>-windows-x86_64.exe
-   cd dist
+   mkdir target/dist
+   cp target/release/max.exe target/dist/max-<ver>-windows-x86_64.exe
+   cd target/dist
    ```
 
 5. Write the checksums. `-b` produces the `<hex> *<name>` format; `<hex>  <name>` also works:
@@ -57,7 +57,7 @@ Run these from the repository root on Windows, in Git Bash (for `sha256sum`). `<
    ```
 
    With minisign: `minisign -Vm SHA256SUMS.txt -p /path/to/minisign.pub`. MAX accepts only prehashed signatures, which both tools produce by default (the second line of the `.minisig` file starts with `RU`).
-8. Create the release with all three assets in one call, as a draft, then publish it. A release is then never public while incomplete:
+8. Once the owner approves the release, merge the version branch into `main` with `git merge --ff-only` and push `main`. Then create the release with all three assets in one call, as a draft, then publish it. A release is then never public while incomplete:
 
    ```sh
    gh release create v<ver> max-<ver>-windows-x86_64.exe SHA256SUMS.txt SHA256SUMS.txt.minisig --draft --title "v<ver>" --notes "<release notes>"

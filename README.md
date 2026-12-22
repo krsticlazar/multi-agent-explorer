@@ -33,7 +33,7 @@ Codex does not record which Claude Code session started a `codex exec` run, so M
 codex exec --thread-source "claude:$CLAUDE_CODE_SESSION_ID:TASK-001 worker: login form" "<prompt>"
 ```
 
-Claude Code sets `CLAUDE_CODE_SESSION_ID` for the commands it runs. The text after the ID is the name MAX shows, and you can leave it out. Subagents that the run starts appear one level deeper. A run without a label stays at the top level.
+Claude Code sets `CLAUDE_CODE_SESSION_ID` for the commands it runs. The text after the ID is the name MAX shows, and you can leave it out. Subagents that the run starts appear one level deeper. A run without a label stays at the top level, unless the project uses the [starter](https://github.com/krsticlazar/multi-agent-project-starter) and lists the run as a task worker: then it appears under the project's Orchestrator session.
 
 ## Your workspaces
 
