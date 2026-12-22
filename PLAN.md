@@ -188,7 +188,15 @@ Done in v0.1.5 (branch `fixes-0.1.5`, merged 2026-12-22)
 - Removed the clock, the Live pill and the Running lamp pulse. `Refresh error` and `Stale` still show.
 - Workspace rows no longer overlap; their chevron is gone.
 
+Done on `nested-0.1.6` (2026-12-22, not released)
+- A `codex exec` run nests under the Claude session that started it when it carries the label `--thread-source "claude:<session-id>[:<name>]"`. Codex stores the label in the first row of the rollout and keeps it on resume. Codex records no parent of its own for such a run, and guessing one from start times was rejected.
+- Its own subagents nest below it, so the tree now has grandchildren across providers.
+- The label also gives the run its name and links it to its live process (same label, start within 30 s), so it reads Running. A finished `codex exec` run reads Completed at once instead of Unknown for an hour.
+- `workers.md` rows that start with the worker's name, as newer starters write them, are read correctly.
+- A Claude subagent copied into a continued session no longer jumps between the two parents.
+
 Accepted limitations
+- A labeled run is listed only if its working folder is inside the open project, like every other session.
 - `resume --last`, unresolved named resumes and ID-less same-folder recency matches may assign the wrong thread because they lack a stable ID.
 - With a good process sample, the one-hour rule for unclaimed threads restores Completed after restart even without evidence of exit.
 - Files of other projects are rechecked once a minute, so a file that moves into the open project can take that long to appear.

@@ -16,7 +16,7 @@ There are no Linux or macOS downloads yet. The code has paths for both, but they
 
 ## What you see
 
-- **One session tree.** Claude Code and Codex together, newest first, with subagents and workers under the session that started them.
+- **One session tree.** Claude Code and Codex together, newest first, with subagents under the session that started them, at any depth.
 - **Search and filters** by status, provider, model and role.
 - **Session details:** model, status, times, token usage, parent session and Git branch, plus a copyable resume command for Claude Code.
 - **Open in Codex** opens a Codex thread in the Codex desktop app.
@@ -24,6 +24,16 @@ There are no Linux or macOS downloads yet. The code has paths for both, but they
 - **Roles and tasks** for projects that use the [multi-agent-project-starter](https://github.com/krsticlazar/multi-agent-project-starter).
 
 The view refreshes every 5 seconds.
+
+### Codex runs started by Claude Code
+
+Codex does not record which Claude Code session started a `codex exec` run, so MAX lists such a run on its own. To show it under that session, add a label when you start it:
+
+```sh
+codex exec --thread-source "claude:$CLAUDE_CODE_SESSION_ID:TASK-001 worker: login form" "<prompt>"
+```
+
+Claude Code sets `CLAUDE_CODE_SESSION_ID` for the commands it runs. The text after the ID is the name MAX shows, and you can leave it out. Subagents that the run starts appear one level deeper. A run without a label stays at the top level.
 
 ## Your workspaces
 
