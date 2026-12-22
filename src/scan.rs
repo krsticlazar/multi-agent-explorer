@@ -4,7 +4,7 @@ use crate::{
     model::{ProcState, Provider, Session, TurnState},
     proc::{Processes, Tracking, worktree_roots},
     starter::{StarterReader, TaskEntry},
-    store::{file_metadata, is_compressed, tail_lines},
+    store::{file_metadata, tail_lines},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -42,6 +42,16 @@ impl Source {
             self.fail();
         }
         meta
+    }
+    /// Like `entry` for a listed item. Windows delivers its type with the listing, so this
+    /// does not open every file; its size and times may lag and must not be used.
+    pub fn listed(&self, entry: &fs::DirEntry) -> Option<fs::FileType> {
+        let metadata = self.check(entry.metadata())?;
+        let kind = crate::store::unlinked(metadata).map(|metadata| metadata.file_type());
+        if kind.is_none() {
+            self.fail();
+        }
+        kind
     }
     pub fn directory(&self, path: &Path) -> bool {
         if let Some(meta) = self.entry(path) {
@@ -113,15 +123,6 @@ impl Tail {
     }
 
     fn update(&mut self, home: &Path, path: &Path, roots: &HashSet<PathBuf>) -> Option<Session> {
-        // Compressed sessions of other projects are most of a store and never change folder.
-        if is_compressed(path)
-            && self
-                .first_cwd
-                .as_deref()
-                .is_some_and(|cwd| !matches_root(cwd, roots))
-        {
-            return None;
-        }
         self.read = Source::default();
         let metadata = self.read.file(home, path)?;
         if self.read.check(self.continuity.check(path, &metadata))? {
@@ -192,6 +193,7 @@ pub struct Scanner {
     roots: HashSet<PathBuf>,
     worktrees_checked: Option<Instant>,
     discovered: Option<Instant>,
+    others_checked: Option<Instant>,
     claude_home: Option<PathBuf>,
     codex_home: Option<PathBuf>,
     rollouts: codex::Rollouts,
@@ -232,6 +234,7 @@ impl Scanner {
             roots: HashSet::new(),
             worktrees_checked: None,
             discovered: None,
+            others_checked: None,
             claude_home,
             codex_home,
             rollouts: codex::Rollouts::default(),
@@ -321,8 +324,16 @@ impl Scanner {
         let mut cli = HashSet::new();
         let mut exec = HashSet::new();
         let mut attempts = HashMap::new();
+        // Most files belong to other projects and never change folder, so look at them rarely.
+        let others = self
+            .others_checked
+            .is_none_or(|time| now - time >= Duration::from_secs(60));
+        if others {
+            self.others_checked = Some(now);
+        }
         let updated = update_all(
             &mut self.files,
+            others,
             self.claude_home.as_deref(),
             self.codex_home.as_deref(),
             &self.roots,
@@ -518,12 +529,19 @@ impl Scanner {
 /// Updates every tail on a few threads: the first look at a big store is mostly decompression.
 fn update_all<'a>(
     files: &'a mut HashMap<PathBuf, Tail>,
+    others: bool,
     claude_home: Option<&Path>,
     codex_home: Option<&Path>,
     roots: &HashSet<PathBuf>,
 ) -> Vec<(&'a mut Tail, Option<Session>)> {
     let workers = thread::available_parallelism().map_or(1, |n| n.get().min(4));
-    let queue = Mutex::new(files.iter_mut());
+    let queue = Mutex::new(files.iter_mut().filter(|(_, tail)| {
+        others
+            || tail
+                .first_cwd
+                .as_deref()
+                .is_none_or(|cwd| matches_root(cwd, roots))
+    }));
     let work = || {
         let mut done = Vec::new();
         loop {
@@ -1082,23 +1100,27 @@ mod tests {
         );
         assert_eq!(scanner.files[&plain].offset, length);
 
-        // Codex converts the plain file; both forms may exist for a moment.
-        let converted = plain.with_extension("jsonl.zst");
-        write(&converted, &zstd(rows("plain", "demo")));
-        ids(&mut scanner, now + Duration::from_secs(25));
-        assert!(scanner.files.contains_key(&plain) && !scanner.files.contains_key(&converted));
-        fs::remove_file(&plain).unwrap();
+        // Codex converts a plain file; both forms may exist for a moment. This uses the newest
+        // day, which is always relisted: an older folder's mtime can lag for a moment on NTFS.
+        let fresh = days.join("30/rollout-2026-01-30T12-00-00-fresh.jsonl");
+        let converted = fresh.with_extension("jsonl.zst");
+        write(&fresh, rows("fresh", "demo").as_bytes());
+        write(&converted, &zstd(rows("fresh", "demo")));
+        let all = ["fresh", "packed", "plain"];
+        assert_eq!(ids(&mut scanner, now + Duration::from_secs(25)), all);
+        assert!(scanner.files.contains_key(&fresh) && !scanner.files.contains_key(&converted));
+        fs::remove_file(&fresh).unwrap();
+        assert_eq!(ids(&mut scanner, now + Duration::from_secs(35)), all);
+        fs::remove_file(&converted).unwrap();
         assert_eq!(
-            ids(&mut scanner, now + Duration::from_secs(35)),
+            ids(&mut scanner, now + Duration::from_secs(45)),
             ["packed", "plain"]
         );
-        fs::remove_file(&packed).unwrap();
-        assert_eq!(ids(&mut scanner, now + Duration::from_secs(45)), ["plain"]);
 
         // A damaged file is reported and does not hide the others.
-        write(&packed, b"not zstd");
+        write(&converted, b"not zstd");
         let left = scanner.snapshot(&Processes::default(), now + Duration::from_secs(55));
-        assert_eq!(left.len(), 1);
+        assert_eq!(left.len(), 2);
         assert!(scanner.errors.contains(&"Codex"));
         fs::remove_dir_all(home).unwrap();
     }

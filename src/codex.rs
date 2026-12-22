@@ -77,9 +77,7 @@ fn date_dirs(
             };
             name.len() == width
                 && number(name).is_some_and(|n| range.contains(&n))
-                && source
-                    .entry(&entry.path())
-                    .is_some_and(|metadata| metadata.is_dir())
+                && source.listed(entry).is_some_and(|kind| kind.is_dir())
         })
         .map(|entry| entry.path())
         .collect();
@@ -95,9 +93,7 @@ fn files_in_day(path: &Path, source: &Source) -> Option<Vec<PathBuf>> {
             entry.file_name().to_str().is_some_and(|name| {
                 name.starts_with("rollout-")
                     && (name.ends_with(".jsonl") || name.ends_with(".jsonl.zst"))
-            }) && local
-                .entry(&entry.path())
-                .is_some_and(|metadata| metadata.is_file())
+            }) && local.listed(entry).is_some_and(|kind| kind.is_file())
         })
         .map(|entry| entry.path())
         .collect();

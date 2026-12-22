@@ -5,7 +5,11 @@ use std::{
 };
 
 pub fn entry_metadata(path: &Path) -> Option<Metadata> {
-    let metadata = fs::symlink_metadata(path).ok()?;
+    unlinked(fs::symlink_metadata(path).ok()?)
+}
+
+/// `None` for a link or another entry that can redirect a path.
+pub fn unlinked(metadata: Metadata) -> Option<Metadata> {
     if metadata.file_type().is_symlink() {
         return None;
     }

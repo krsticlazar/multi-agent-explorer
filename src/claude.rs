@@ -82,14 +82,13 @@ fn entries<'a>(
     directories: bool,
 ) -> impl Iterator<Item = PathBuf> + use<'a> {
     source.entries(dir).filter_map(move |entry| {
-        let path = entry.path();
-        let kind = source.entry(&path)?.file_type();
+        let kind = source.listed(&entry)?;
         (if directories {
             kind.is_dir()
         } else {
             kind.is_file()
         })
-        .then_some(path)
+        .then(|| entry.path())
     })
 }
 
