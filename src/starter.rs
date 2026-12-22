@@ -278,7 +278,12 @@ fn parse_workers(contents: &str) -> HashMap<String, TaskEntry> {
             .split('|')
             .map(str::trim)
             .collect();
-        let (task_id, area, model, effort, workdir, thread) = match fields.as_slice() {
+        // Newer starters put the worker's name first, such as "TASK-021 reviewer: scanner tick".
+        let fields = match fields.as_slice() {
+            [name, rest @ ..] if !name.starts_with("TASK-") || name.contains(' ') => rest,
+            all => all,
+        };
+        let (task_id, area, model, effort, workdir, thread) = match fields {
             [id, area, model, effort, workdir, thread, ..] => {
                 (*id, *area, *model, *effort, *workdir, *thread)
             }
@@ -412,6 +417,25 @@ mod tests {
         accumulator.feed("not json");
         accumulator.feed(r#"{"type":"turn.started"}"#);
         assert_eq!(accumulator.turn, TurnState::InProgress);
+    }
+
+    #[test]
+    fn worker_rows_may_start_with_a_name() {
+        const THREAD: &str = "22222222-2222-4222-8222-222222222222";
+        let row = format!("TASK-021 | scanner | gpt | low | . | thread: {THREAD}");
+        for name in [
+            "",
+            "TASK-021 reviewer: scanner tick | ",
+            "reviewer: scanner | ",
+        ] {
+            let workers = parse_workers(&format!("{name}{row}"));
+            let task = &workers["TASK-021"];
+            assert_eq!(task.area, "scanner");
+            assert_eq!(task.thread_id.as_deref(), Some(THREAD));
+        }
+        // An area may itself mention a task.
+        let workers = parse_workers(&row.replace("scanner", "TASK-020 follow-up"));
+        assert_eq!(workers["TASK-021"].area, "TASK-020 follow-up");
     }
 
     #[test]
