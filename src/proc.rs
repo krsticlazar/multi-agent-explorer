@@ -24,6 +24,8 @@ pub struct Processes {
     #[cfg(test)]
     synthetic_sampled: bool,
     pids: HashMap<String, u32>,
+    /// `--thread-source` values of `codex exec` runs with their start in Unix seconds and PID.
+    labels: Vec<(String, u64, u32)>,
     pub unreadable_exec_cwd: bool,
     /// Working folders and plain resume names of terminals without an exact thread id.
     pub interactive_cwds: Vec<(PathBuf, Option<String>)>,
@@ -80,6 +82,7 @@ impl Processes {
                             .push((cwd.to_path_buf(), resume_name(process.cmd())));
                     }
                 } else {
+                    snapshot.add_label(process.cmd(), process.start_time(), process.pid().as_u32());
                     snapshot.add_exec(
                         process.pid().as_u32(),
                         process.cmd(),
@@ -91,6 +94,29 @@ impl Processes {
         }
         snapshot.system = Some(system);
         snapshot
+    }
+
+    fn add_label(&mut self, args: &[OsString], start: u64, pid: u32) {
+        let mut args = args.iter().filter_map(|arg| arg.to_str());
+        while let Some(arg) = args.next().filter(|arg| *arg != "--") {
+            let value = match arg.strip_prefix("--thread-source") {
+                Some("") => args.next(),
+                Some(value) => value.strip_prefix('='),
+                None => continue,
+            };
+            self.labels
+                .extend(value.map(|value| (value.to_owned(), start, pid)));
+        }
+    }
+
+    /// The process of a labeled run. Codex writes the session start just after the process
+    /// starts, which tells a retry with the same label from the earlier run.
+    pub fn labeled(&self, label: &str, start: Option<SystemTime>) -> Option<u32> {
+        let start = start?.duration_since(UNIX_EPOCH).ok()?.as_secs();
+        self.labels
+            .iter()
+            .find(|(value, at, _)| value == label && at.abs_diff(start) <= 30)
+            .map(|&(.., pid)| pid)
     }
 
     fn add_exec(&mut self, pid: u32, args: &[OsString], cwd: Option<&Path>, tasks_root: &Path) {
@@ -162,12 +188,15 @@ impl Processes {
         tracking: &mut Tracking,
         id: &str,
         task: Option<&str>,
+        labeled: Option<u32>,
         activity: Option<SystemTime>,
     ) -> ProcState {
-        if let Some(&pid) = self
+        if let Some(pid) = self
             .pids
             .get(id)
             .or_else(|| task.and_then(|key| self.pids.get(key)))
+            .copied()
+            .or(labeled)
         {
             tracking.matched.insert(id.to_owned(), (pid, activity));
             return ProcState::Alive;
@@ -469,7 +498,7 @@ mod tests {
         let mut tracking = Tracking::default();
         let old = Some(UNIX_EPOCH);
         let mut state =
-            |p: &Processes, time| p.codex_state(&mut tracking, "id", Some("TASK-001"), time);
+            |p: &Processes, time| p.codex_state(&mut tracking, "id", Some("TASK-001"), None, time);
         assert_eq!(state(&p, old), ProcState::Unknown);
         p.pids.insert("TASK-001".into(), 123);
         assert_eq!(state(&p, old), ProcState::Alive);
@@ -516,6 +545,42 @@ mod tests {
             output_task(Path::new("/demo"), &output.join("../../away"), tasks),
             None
         );
+    }
+
+    #[test]
+    fn a_label_finds_the_process_of_its_own_attempt() {
+        let args = |list: &[&str]| -> Vec<OsString> { list.iter().map(Into::into).collect() };
+        let mut processes = Processes::default();
+        processes.add_label(
+            &args(&["codex", "exec", "--thread-source", "claude:a:one"]),
+            1000,
+            1,
+        );
+        processes.add_label(
+            &args(&["codex", "exec", "--thread-source=claude:a:two"]),
+            1000,
+            2,
+        );
+        processes.add_label(
+            &args(&["codex", "exec", "--thread-source", "claude:a:one"]),
+            5000,
+            3,
+        );
+        // Prompt text after `--` is not an option.
+        processes.add_label(
+            &args(&["codex", "exec", "--", "--thread-source", "x"]),
+            1000,
+            4,
+        );
+        let find = |label: &str, start: u64| {
+            processes.labeled(label, Some(UNIX_EPOCH + Duration::from_secs(start)))
+        };
+        assert_eq!(find("claude:a:one", 1002), Some(1));
+        assert_eq!(find("claude:a:two", 1002), Some(2));
+        assert_eq!(find("claude:a:one", 5003), Some(3));
+        assert_eq!(find("claude:a:one", 3000), None);
+        assert_eq!(find("x", 1000), None);
+        assert_eq!(processes.labeled("claude:a:one", None), None);
     }
 
     #[test]

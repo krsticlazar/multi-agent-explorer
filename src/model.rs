@@ -66,7 +66,8 @@ pub struct Session {
     pub effort: Option<String>,
     pub cwd: Option<String>,
     pub git_branch: Option<String>,
-    /// For a Claude subagent, this is the enclosing session ID.
+    /// For a Claude subagent, this is the enclosing session ID. For a Codex session, it is
+    /// another Codex thread or the Claude session that started it.
     pub parent_id: Option<String>,
     pub task_id: Option<String>,
     pub start: Option<SystemTime>,

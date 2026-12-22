@@ -10,7 +10,8 @@ struct Tree {
 }
 
 /// Parent edges come only from `parent_id`, plus one starter edge: Codex workers with a
-/// task go under the single Claude session whose role is "Orchestrator".
+/// task go under the single Claude session whose role is "Orchestrator". A Codex session's
+/// parent can be a Claude session, so its own children become grandchildren of that session.
 fn build_tree(sessions: &[&Session]) -> Tree {
     let index: std::collections::HashMap<_, _> = sessions
         .iter()
@@ -32,7 +33,12 @@ fn build_tree(sessions: &[&Session]) -> Tree {
         .iter()
         .enumerate()
         .map(|(i, s)| {
-            let known = s.parent_id.as_deref().and_then(|id| find(s.provider, id));
+            let known = s.parent_id.as_deref().and_then(|id| {
+                find(s.provider, id).or_else(|| match s.provider {
+                    Provider::Codex => find(Provider::Claude, id),
+                    Provider::Claude => None,
+                })
+            });
             // A recorded parent that is out of view makes a root, never an Orchestrator child.
             let starter =
                 (s.provider == Provider::Codex && s.task_id.is_some() && s.parent_id.is_none())
@@ -150,6 +156,23 @@ mod tests {
         assert_eq!(tree.roots, [0, 2]);
         assert_eq!(tree.children[0], [1]);
         assert_eq!(tree.children[2], [3]);
+    }
+
+    #[test]
+    fn codex_runs_of_a_claude_session_bring_their_own_children() {
+        let list = [
+            orchestrator("boss"),
+            orchestrator("other"),
+            s(Provider::Codex, "run", Some("boss")),
+            s(Provider::Codex, "helper", Some("run")),
+            s(Provider::Codex, "helper of helper", Some("helper")),
+            s(Provider::Codex, "unlabeled", None),
+            s(Provider::Claude, "stray", Some("run")),
+        ];
+        assert_eq!(
+            flatten(&tree(&list)),
+            [(0, 0), (2, 1), (3, 2), (4, 3), (1, 0), (5, 0), (6, 0)]
+        );
     }
 
     #[test]

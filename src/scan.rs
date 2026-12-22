@@ -323,6 +323,7 @@ impl Scanner {
         let mut codex = HashMap::new();
         let mut cli = HashSet::new();
         let mut exec = HashSet::new();
+        let mut labels = HashMap::new();
         let mut attempts = HashMap::new();
         // Most files belong to other projects and never change folder, so look at them rarely.
         let others = self
@@ -366,7 +367,14 @@ impl Scanner {
                         pending.push(session);
                         continue;
                     }
-                    claude.insert(id, session);
+                    // A continued session can repeat a subagent; always keep the same copy.
+                    let rank = |s: &Session| (s.last_activity, s.parent_id.clone());
+                    if claude
+                        .get(&id)
+                        .is_none_or(|other| rank(other) < rank(&session))
+                    {
+                        claude.insert(id, session);
+                    }
                 }
                 Provider::Codex => {
                     // Two files can carry one thread; the newer one describes it.
@@ -384,6 +392,9 @@ impl Scanner {
                             Some("cli") => _ = cli.insert(session.id.clone()),
                             Some("exec") => _ = exec.insert(session.id.clone()),
                             _ => {}
+                        }
+                        if let Some(label) = file.label() {
+                            labels.insert(session.id.clone(), label);
                         }
                         attempts.insert(session.id.clone(), &file.attempt);
                     }
@@ -451,12 +462,24 @@ impl Scanner {
             if session.name.is_none() && session.role.is_none() && exec.contains(&session.id) {
                 session.name = Some(format!("codex exec {}", session.short_id()));
             }
+            let labeled = labels
+                .get(&session.id)
+                .filter(|_| session.turn_state != TurnState::Done)
+                .and_then(|label| processes.labeled(label, session.start));
             session.proc_state = processes.codex_state(
                 &mut self.tracking,
                 session.row_key(),
                 session.task_id.as_deref(),
+                labeled,
                 session.last_activity,
             );
+            // `codex exec` exits after its turn, so a finished run needs no other proof.
+            if session.proc_state == ProcState::Unknown
+                && session.turn_state == TurnState::Done
+                && exec.contains(&session.id)
+            {
+                session.proc_state = ProcState::Dead;
+            }
         }
         for task in &starter.tasks {
             let session = codex
@@ -884,9 +907,11 @@ mod tests {
         for (id, source) in [("exec1234-5678", "exec"), ("cli12345-6789", "cli")] {
             let meta = json!({"timestamp": "2026-01-01T00:00:00Z", "type": "session_meta",
                 "payload": {"id": id, "cwd": cwd, "source": source}});
+            let done = json!({"timestamp": "2026-01-01T00:01:00Z", "type": "event_msg",
+                "payload": {"type": "task_complete"}});
             fs::write(
                 day.join(format!("rollout-2026-01-01T00-00-00-{id}.jsonl")),
-                format!("{meta}\n"),
+                format!("{meta}\n{done}\n"),
             )
             .unwrap();
         }
@@ -897,7 +922,7 @@ mod tests {
         );
         scanner.test_inputs = Some(TestInputs {
             monotonic: Instant::now(),
-            wall: SystemTime::now(),
+            wall: crate::localtime::parse_timestamp("2026-01-01T00:02:00Z").unwrap(),
             roots: HashSet::from([project.clone()]),
             sampled: true,
             cwds: Vec::new(),
@@ -913,6 +938,10 @@ mod tests {
         assert_eq!(named("bare"), (None, None));
         assert_eq!(named("exec1234-5678"), (Some("codex exec exec1234"), None));
         assert_eq!(named("cli12345-6789"), (None, None));
+        // A finished exec run has exited; an interactive session may still be open.
+        let process = |id: &str| rows.iter().find(|row| row.id == id).unwrap().proc_state;
+        assert_eq!(process("exec1234-5678"), ProcState::Dead);
+        assert_eq!(process("cli12345-6789"), ProcState::Unknown);
         assert!(scanner.errors.is_empty());
         fs::remove_dir_all(home).unwrap();
     }

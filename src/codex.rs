@@ -164,6 +164,7 @@ pub struct CodexFile {
     nickname: Option<String>,
     role: Option<String>,
     kind: Option<&'static str>,
+    label: Option<String>,
     model: Option<String>,
     effort: Option<String>,
     git_branch: Option<String>,
@@ -198,9 +199,12 @@ impl CodexFile {
                 self.kind = Some(session_kind(payload));
                 let spawn = &payload["source"]["subagent"]["thread_spawn"];
                 self.parent_id = string(&payload["parent_thread_id"])
-                    .or_else(|| string(&spawn["parent_thread_id"]));
-                self.nickname =
-                    string(&payload["agent_nickname"]).or_else(|| string(&spawn["agent_nickname"]));
+                    .or_else(|| string(&spawn["parent_thread_id"]))
+                    .or_else(|| Some(claude_label(payload)?.0));
+                self.label = claude_label(payload).and(string(&payload["thread_source"]));
+                self.nickname = string(&payload["agent_nickname"])
+                    .or_else(|| string(&spawn["agent_nickname"]))
+                    .or_else(|| claude_label(payload)?.1);
                 // Newer Codex leaves agent_role null; the spawn label is the agent_path tail.
                 let path = payload["agent_path"]
                     .as_str()
@@ -289,6 +293,11 @@ impl CodexFile {
         self.kind
     }
 
+    /// The whole `--thread-source` value of a run that a Claude session started.
+    pub fn label(&self) -> Option<&str> {
+        self.label.as_deref()
+    }
+
     pub fn cwd(&self) -> Option<&str> {
         self.cwd.as_deref()
     }
@@ -313,6 +322,15 @@ impl CodexFile {
             task_state: None,
         })
     }
+}
+
+/// The Claude session that started a `codex exec` run, and the run's name, from
+/// `--thread-source "claude:<session-id>[:<name>]"`. Codex itself records neither.
+fn claude_label(payload: &Value) -> Option<(String, Option<String>)> {
+    let label = payload["thread_source"].as_str()?.strip_prefix("claude:")?;
+    let (id, name) = label.split_once(':').unwrap_or((label, ""));
+    let name = Some(name.trim()).filter(|name| !name.is_empty());
+    crate::proc::thread_id(id).then(|| (id.to_owned(), name.map(str::to_owned)))
 }
 
 /// The timestamp of a row that carries only conversation content. Such rows are most of a
@@ -649,6 +667,34 @@ mod tests {
             r#"{"type":"response_item"}"#,
         ] {
             assert_eq!(bulk_row(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_label_names_the_claude_parent_and_the_run() {
+        const CLAUDE: &str = "0f0e0d0c-1111-4222-8333-444455556666";
+        let read = |label: &str, more: &str| {
+            let mut file = CodexFile::default();
+            file.feed(&format!(
+                r#"{{"type":"session_meta","payload":{{"id":"run","thread_source":"{label}"{more}}}}}"#
+            ));
+            let session = file.session().unwrap();
+            (session.parent_id, session.name, file.label.is_some())
+        };
+        let parent = Some(CLAUDE.to_owned());
+        let label = format!("claude:{CLAUDE}");
+        assert_eq!(read(&label, ""), (parent.clone(), None, true));
+        assert_eq!(
+            read(&format!("{label}:TASK-021 reviewer: scanner"), ""),
+            (parent, Some("TASK-021 reviewer: scanner".into()), true)
+        );
+        // Codex's own parent wins, and an ordinary or unexpanded label names nobody.
+        assert_eq!(
+            read(&label, r#","parent_thread_id":"boss""#).0.as_deref(),
+            Some("boss")
+        );
+        for other in ["user", "claude:", "claude:$CLAUDE_CODE_SESSION_ID:name"] {
+            assert_eq!(read(other, ""), (None, None, false));
         }
     }
 
