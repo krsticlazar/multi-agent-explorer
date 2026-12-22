@@ -181,10 +181,19 @@ Self-update (merged 2026-12-21, first released in v0.1.4)
 - The production minisign public key is in `RELEASE_PUBLIC_KEY` (`src/update/mod.rs`) from v0.1.4. The owner keeps the private key and signs each release (docs/RELEASING.md).
 - `release.yml` now checks the tag against the Cargo.toml version, signs `SHA256SUMS.txt` and publishes the release only after all assets are uploaded. It cannot run while Actions is billing-locked, so releases are made locally.
 
+Done on `fixes-0.1.5` (2026-12-22, not released)
+- Codex sessions were missing for three reasons, all fixed: Codex now compresses older rollouts to `.jsonl.zst` (674 of 809 files on the owner's PC), MAX looked only at the newest 14 days, and a forked thread took the ID of its source because its file repeats that header. CineKros went from 0 to 214 sessions.
+- Compressed files are read once with `zstd` (the pure Rust `ruzstd` took 3x as long) on up to four threads. Conversation rows are recognized by prefix and not parsed.
+- Idle CPU with a project open fell from 4-7% to about 2% of one core: files of other projects are rechecked once a minute, folder listings no longer open every file, and the window repaints after a scan instead of every second.
+- Removed the clock, the Live pill and the Running lamp pulse. `Refresh error` and `Stale` still show.
+- Workspace rows no longer overlap; their chevron is gone.
+
 Accepted limitations
 - `resume --last`, unresolved named resumes and ID-less same-folder recency matches may assign the wrong thread because they lack a stable ID.
 - With a good process sample, the one-hour rule for unclaimed threads restores Completed after restart even without evidence of exit.
-- Rotating batches of 128 older rollouts trade discovery delay for bounded metadata reads.
+- Files of other projects are rechecked once a minute, so a file that moves into the open project can take that long to appear.
+- Threads archived in Codex (`archived_sessions`) are left out on purpose.
+- The first scan of a project with hundreds of compressed Codex sessions takes a few seconds.
 - Middle-only rewrites preserving sampled regions may escape detection because rereading the full prefix would defeat incremental tailing.
 - An in-flight OS read can finish after close or refresh because blocking I/O cannot be portably cancelled. No subsequent poll is made.
 

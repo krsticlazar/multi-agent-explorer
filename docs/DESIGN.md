@@ -19,8 +19,8 @@ system in `src/ui/` described here.
   restrained periwinkle accent for selection, focus, the open tab and the
   primary action.
 - Restraint: no gradient washes on content, no glow halos, no decorative
-  motion. Only the backdrop carries a gradient, and only a Running lamp moves
-  without user input.
+  motion. Only the backdrop carries a gradient, and nothing moves without user
+  input.
 
 ## Layers
 
@@ -113,9 +113,9 @@ labels.
 ### Icons
 
 Lucide (ISC license), bundled as an icon font subset in `assets/fonts/` (only
-the glyphs `icons.rs` names; see `assets/fonts/README.md`) and added as the
-lowest-priority fallback to both font families, so an icon is a `&str` constant from
-`src/ui/icons.rs` inside any `RichText`. Icons are 14 pt in controls and rows,
+the glyphs `icons.rs` names; see `assets/fonts/README.md`). It has its own
+font family, because Inter already uses some of the same codepoints: an icon is
+a `&str` constant from `src/ui/icons.rs` drawn with `fonts::icon(size)`. Icons are 14 pt in controls and rows,
 16 pt in headers. Icons always sit next to text or carry a tooltip and an
 accessible name; they never replace a label that a test or screen reader
 needs.
@@ -124,8 +124,8 @@ needs.
 
 All durations and easing live in `src/ui/motion.rs` and use egui's
 `animate_bool_with_time_and_easing` and `animate_value_with_time`, which
-repaint only while a value moves. Idle frames do not repaint faster than the
-existing one-second tick.
+repaint only while a value moves. An idle window repaints only when a scan
+finishes, every 5 seconds.
 
 | Motion | Duration | Easing |
 | --- | --- | --- |
@@ -137,9 +137,7 @@ existing one-second tick.
 | Group expand (chevron rotation, child row fade-in) | 180 ms | cubic out |
 | Popups and collapsing (`style.animation_time`) | 160 ms | egui default |
 
-The Running lamp breathes: a soft ring around the lamp fades in and out over
-2 s. It repaints at most 10 times a second, and only while a Running lamp is
-on screen. With nothing running, MAX keeps its one-second tick.
+Lamps are static, also for Running: a pulsing lamp cost about 3% of a core.
 
 Animations never delay an action: clicks act on the frame they arrive.
 
@@ -165,7 +163,7 @@ Animations never delay an action: clicks act on the frame they arrive.
 +------------------------------------------------------------------------------+
 | File                                                                         |
 +------------------------------------------------------------------------------+
-| example-project                                     ( * Live  14:32:05 )     |
+| example-project                                                              |
 | D:\Example\example-project                                                   |
 | [ Sessions | Overview ]        11 sessions  * 3 running  * 2 idle  * 6 done  |
 +--------------------------------------+---------------------------------------+
@@ -185,13 +183,14 @@ Animations never delay an action: clicks act on the frame they arrive.
 - The File menu holds New window, Open folder..., Open recent, Refresh
   workspace (F5), Close workspace and Exit, on a slim bar over the backdrop.
 - The header sits on the backdrop: the project name (Title), its full path
-  (Monospace, tertiary), and on the right a live pill with the state
-  (`Scanning`, `Live` with a Running lamp, `Partial`, `Stale`, `Refresh
-  error`) and the clock, with "Last refresh" on hover.
+  (Monospace, tertiary). There is no clock and no "live" sign: the header
+  speaks only when the data cannot be trusted, with `Refresh error` or `Stale`
+  on the right and `Incomplete scan` with the source under the path.
 - Below it the tabs (segmented control, sliding indicator) and the count
   strip: total sessions plus Running, Idle and Completed with lamps.
-- Sessions: two glass panels with an 12 pt gap, the list at 45% (min 456 pt)
-  and details filling the rest. Overview: one scrolling column of glass cards
+- Sessions: two glass panels with an 12 pt gap, the list at 676 pt, its
+  widest realistic row, giving way down to 456 pt so that details keep at least
+  280 pt. Overview: one scrolling column of glass cards
   over the backdrop. Panel content fades in over 240 ms on tab change.
 - The footer is a quiet status line in tertiary Small text with icons.
 
@@ -278,7 +277,7 @@ title `Workspaces` and one line of secondary text, then a glass card with a
 52 pt row per folder: folder icon, name (Inter SemiBold) over its full path
 (Monospace, tertiary), and a quiet `Remove` ghost button on the right. A
 missing folder reads `(missing)` and cannot be opened. Hovered rows fade in
-`ROW_HOVER` and show a chevron. Below sit the primary **Open folder...** and
+`ROW_HOVER`; the whole row opens the folder. Below sit the primary **Open folder...** and
 the secondary **Add folder...**, then the list file path in Small tertiary
 text. With no workspaces, the card is replaced by an empty state.
 
