@@ -465,6 +465,22 @@ mod tests {
     }
 
     #[test]
+    fn apply_restores_the_old_exe_when_the_new_one_exits_unconfirmed() {
+        let dir = Dir::new("rollback");
+        let exe = dir.file("max.exe", "old");
+        let staging = staging_path(&exe);
+        // whoami exits at once on the unknown argument `--updated`.
+        let system = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap();
+        fs::copy(system.join("System32").join("whoami.exe"), &staging).unwrap();
+        let start = Instant::now();
+        let error = apply(&exe, &staging, None, &|_| {}).unwrap_err();
+        assert!(start.elapsed() < START_WAIT / 2, "{:?}", start.elapsed());
+        assert!(error.contains("so MAX kept version"), "{error}");
+        assert_eq!(fs::read_to_string(&exe).unwrap(), "old");
+        assert!(!staging.exists() && !old_path(&exe).exists());
+    }
+
+    #[test]
     fn the_update_lock_is_exclusive_per_exe() {
         let exe = std::env::temp_dir().join(format!("max-lock-test-{}.exe", std::process::id()));
         let other = exe.with_file_name("max-lock-test-other.exe");
