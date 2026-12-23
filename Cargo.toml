@@ -31,3 +31,10 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 lto = true
 strip = true
 codegen-units = 1
+
+# Keep target/debug small: line numbers in our panics, no debug info for dependencies.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

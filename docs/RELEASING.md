@@ -66,6 +66,7 @@ Run these from the repository root on Windows, in Git Bash (for `sha256sum`). `<
 
    `gh` creates the tag on the default branch unless you pass `--target`.
 9. Optional check: download the assets again and verify the signature and the SHA-256 of the exe.
+10. Free disk space: `cargo clean --profile dev` removes only `target/debug`. Never run plain `cargo clean`: it also deletes the signed files in `target/dist*`.
 
 Rules MAX applies to a release, so that a release is found as an update: it is the latest release, not a draft or pre-release, its tag is `MAJOR.MINOR.PATCH` (with an optional `v`), and it has exactly these asset names: `max-<ver>-windows-x86_64.exe`, `SHA256SUMS.txt`, `SHA256SUMS.txt.minisig`. A release that lacks one of them is ignored by MAX. Releases older than the first one that contains the key have no updater and must be replaced by hand.
 
