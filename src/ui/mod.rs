@@ -12,7 +12,7 @@ mod widgets;
 use std::{
     path::PathBuf,
     sync::mpsc::{self, Receiver, TryRecvError},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use eframe::egui::{self, Align, CentralPanel, Label, Layout, Panel, RichText};
@@ -36,6 +36,7 @@ const REFRESH: Duration = Duration::from_secs(5);
 /// "Claude Code · claude-sonnet-5-5 · 2026-12-15 16:09:15", an 8 pt gap and a 287.3 pt right
 /// cluster (12 edge, 97.8 "Rate Limited" pill, 16, 74.3 "99 subagents", 16, 49.3 "1 running",
 /// 12, 10 lamp). The frames add 56 pt (16 + 6 panel margins, 2 x 17 glass margin and stroke).
+/// "N need attention" is not in that sum: it shrinks to lamp and number when the row is full.
 const LIST_WIDTH: f32 = 676.0;
 /// The list gives way to the details pane below this panel width, down to `LIST_MIN_WIDTH`.
 const DETAILS_MIN_WIDTH: f32 = 280.0;
@@ -183,7 +184,7 @@ impl App {
     }
 
     /// Right-to-left parent: the strip sits flush right.
-    fn counts(&self, ui: &mut egui::Ui) {
+    fn counts(&mut self, ui: &mut egui::Ui) {
         let mut counts = [0; 3];
         for session in &self.sessions {
             match display_status(session) {
@@ -200,8 +201,27 @@ impl App {
                 value.to_string()
             }
         };
+        let now = SystemTime::now();
+        let attention = if self.scan_error.is_some() || !self.scanned {
+            0
+        } else {
+            let sessions = self.sessions.iter();
+            sessions
+                .filter(|session| explorer::needs_attention(session, now))
+                .count()
+        };
+        let words = explorer::attention_words(attention);
+        let extra = if attention > 0 {
+            widgets::lamp_toggle_width(ui, &words) + theme::S3
+        } else {
+            0.0
+        };
         // Beside the tabs, the full strip needs about 430 pt; below that keep lamps and values.
-        let compact = ui.available_width() < 440.0;
+        let compact = ui.available_width() < 440.0 + extra;
+        // The compact strip needs about 230 pt; with less than that beside the words, drop them too.
+        let short = ui.available_width() < 260.0 + extra;
+        let on = self.filters.attention_only();
+        let mut clicked = false;
         right_aligned(ui, "counts", |ui| {
             ui.spacing_mut().item_spacing.x = theme::S3;
             widgets::stat(ui, None, &count(self.sessions.len()), "sessions");
@@ -221,7 +241,26 @@ impl App {
                 .response
                 .on_hover_text(label);
             }
+            if attention > 0 {
+                let text = if short {
+                    attention.to_string()
+                } else {
+                    words.clone()
+                };
+                let color = theme::status_color(Status::Waiting);
+                let button = widgets::lamp_toggle(ui, color, &text, &words, on);
+                clicked = button.clicked();
+                if short {
+                    button.on_hover_text(&words);
+                }
+            }
         });
+        if clicked {
+            // From Overview the click opens the list, so it never turns the filter off unseen.
+            let on = !on || self.tab == Tab::Overview;
+            self.filters.set_attention_only(on);
+            self.tab = Tab::Sessions;
+        }
     }
 }
 
@@ -367,7 +406,7 @@ fn right_aligned<R>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Session, Tokens};
+    use crate::model::{ProcState, Session, Tokens, TurnState};
 
     fn app() -> App {
         App {
@@ -415,6 +454,146 @@ mod tests {
             finished: Instant::now(),
             errors: errors.to_vec(),
         }
+    }
+
+    /// One frame of the header in a window `width` wide; returns every accessible node.
+    fn header_frame(
+        ctx: &egui::Context,
+        app: &mut App,
+        width: f32,
+        events: Vec<egui::Event>,
+    ) -> Vec<(egui::accesskit::NodeId, egui::accesskit::Node)> {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width, 480.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            Panel::top("header")
+                .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(theme::M4, 0)))
+                .show(ui, |ui| app.header(ui));
+        });
+        out.textures_delta.clear();
+        out.platform_output.accesskit_update.unwrap().nodes
+    }
+
+    /// The bounds of the node named `name`, and whether it is pressed.
+    fn node(
+        nodes: &[(egui::accesskit::NodeId, egui::accesskit::Node)],
+        name: &str,
+    ) -> Option<(egui::Rect, bool)> {
+        let (_, node) = nodes
+            .iter()
+            .find(|(_, node)| node.label().or(node.value()) == Some(name))?;
+        let b = node.bounds().unwrap();
+        let rect = egui::Rect::from_min_max(
+            egui::pos2(b.x0 as f32, b.y0 as f32),
+            egui::pos2(b.x1 as f32, b.y1 as f32),
+        );
+        let pressed = node.toggled() == Some(egui::accesskit::Toggled::True);
+        Some((rect, pressed))
+    }
+
+    fn context() -> egui::Context {
+        let ctx = egui::Context::default();
+        fonts::install(&ctx);
+        theme::apply(&ctx);
+        ctx.enable_accesskit();
+        ctx
+    }
+
+    fn crowded(groups: &[(usize, ProcState, TurnState)]) -> App {
+        let mut app = app();
+        app.scanned = true;
+        for &(count, proc_state, turn_state) in groups {
+            for _ in 0..count {
+                app.sessions.push(Session {
+                    proc_state,
+                    turn_state,
+                    last_activity: Some(SystemTime::now()),
+                    ..session(&app.sessions.len().to_string())
+                });
+            }
+        }
+        app
+    }
+
+    #[test]
+    fn attention_button_fits_the_narrowest_window_and_toggles_the_filter() {
+        let ctx = context();
+        let mut app = crowded(&[
+            (12, ProcState::Alive, TurnState::InProgress),
+            (34, ProcState::Alive, TurnState::Done),
+            (168, ProcState::Dead, TurnState::Done),
+            (12, ProcState::Dead, TurnState::InProgress),
+        ]);
+        let mut nodes = Vec::new();
+        // The strip is placed with the width measured in the frame before.
+        for _ in 0..3 {
+            nodes = header_frame(&ctx, &mut app, 680.0, Vec::new());
+        }
+        let (button, pressed) = node(&nodes, "12 need attention").unwrap();
+        assert!(!pressed);
+        assert!(button.right() <= 680.0, "{button:?}");
+        assert!(button.width() > 100.0, "full words fit: {button:?}");
+        let tabs = node(&nodes, "Overview").unwrap().0;
+        let first = node(&nodes, "226").unwrap().0;
+        assert!(tabs.right() < first.left(), "{tabs:?} {first:?}");
+        assert!(first.right() < button.left(), "{first:?} {button:?}");
+
+        let click = |at: egui::Pos2| {
+            let press = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            vec![egui::Event::PointerMoved(at), press(true), press(false)]
+        };
+        app.tab = Tab::Overview;
+        header_frame(&ctx, &mut app, 680.0, click(button.center()));
+        assert!(app.tab == Tab::Sessions && app.filters.attention_only());
+        let nodes = header_frame(&ctx, &mut app, 680.0, Vec::new());
+        assert!(node(&nodes, "12 need attention").unwrap().1);
+        header_frame(&ctx, &mut app, 680.0, click(button.center()));
+        assert!(!app.filters.attention_only());
+    }
+
+    #[test]
+    fn attention_button_works_from_the_keyboard_and_hides_at_zero() {
+        let ctx = context();
+        let mut app = crowded(&[(1, ProcState::Dead, TurnState::InProgress)]);
+        let key = |key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }]
+        };
+        header_frame(&ctx, &mut app, 1000.0, Vec::new());
+        // Two tabs, then the button.
+        for _ in 0..3 {
+            header_frame(&ctx, &mut app, 1000.0, key(egui::Key::Tab));
+        }
+        header_frame(&ctx, &mut app, 1000.0, key(egui::Key::Enter));
+        assert!(app.filters.attention_only());
+        header_frame(&ctx, &mut app, 1000.0, key(egui::Key::Space));
+        assert!(!app.filters.attention_only());
+        let nodes = header_frame(&ctx, &mut app, 1000.0, Vec::new());
+        assert!(node(&nodes, "1 needs attention").is_some());
+
+        app.scan_error = Some(ScanError::Disconnected);
+        let nodes = header_frame(&ctx, &mut app, 1000.0, Vec::new());
+        assert!(node(&nodes, "1 needs attention").is_none());
+        app.scan_error = None;
+        app.sessions.clear();
+        let nodes = header_frame(&ctx, &mut app, 1000.0, Vec::new());
+        assert!(node(&nodes, "0 need attention").is_none());
     }
 
     #[test]

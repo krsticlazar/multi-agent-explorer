@@ -4,7 +4,7 @@ use std::{
     collections::{BTreeSet, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     path::Path,
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 use eframe::egui::{self, Align, Label, Layout, Margin, RichText, ScrollArea};
@@ -19,6 +19,33 @@ use super::{ScanError, fonts, icons, motion, theme, tree, widgets};
 
 const NA: &str = "n/a";
 type Selection = (Provider, String);
+/// A collapsed row keeps the attention words only while this much is left for its name.
+const NAME_ROOM: f32 = 200.0;
+
+/// Whether the session waits for the user: a status that needs a look, active in the last 24 hours.
+pub(super) fn needs_attention(session: &Session, now: SystemTime) -> bool {
+    const RECENT: Duration = Duration::from_secs(24 * 60 * 60);
+    matches!(
+        display_status(session),
+        Status::Waiting
+            | Status::Question
+            | Status::Blocked
+            | Status::Partial
+            | Status::RateLimited
+            | Status::Failed
+            | Status::Interrupted
+    ) && session.last_activity.is_some_and(|at| {
+        // A time ahead of the clock is as recent as it gets.
+        now.duration_since(at).map_or(true, |age| age <= RECENT)
+    })
+}
+
+pub(super) fn attention_words(count: usize) -> String {
+    format!(
+        "{count} need{} attention",
+        if count == 1 { "s" } else { "" }
+    )
+}
 
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct Filters {
@@ -27,6 +54,7 @@ pub(super) struct Filters {
     provider: Option<String>,
     model: Option<String>,
     role: Option<String>,
+    attention: bool,
 }
 
 impl Filters {
@@ -36,6 +64,7 @@ impl Filters {
             || self.provider.is_some()
             || self.model.is_some()
             || self.role.is_some()
+            || self.attention
     }
 
     fn matches(&self, session: &Session, status: Status, query: &str) -> bool {
@@ -47,6 +76,7 @@ impl Filters {
             && matches_filter(&self.provider, Some(provider_name(session.provider)))
             && matches_filter(&self.model, session.model.as_deref())
             && matches_filter(&self.role, session.role.as_deref())
+            && (!self.attention || needs_attention(session, SystemTime::now()))
             && (query.is_empty()
                 || [
                     session.name.as_deref(),
@@ -158,6 +188,8 @@ struct Row {
     descendants: usize,
     /// Running sessions among `descendants`.
     running: usize,
+    /// Sessions among `descendants` that need attention.
+    attention: usize,
     /// The group is open; always false for a row without descendants.
     expanded: bool,
 }
@@ -204,6 +236,14 @@ impl List {
         self.shown = None;
     }
 
+    pub(super) fn attention_only(&self) -> bool {
+        self.filters.attention
+    }
+
+    pub(super) fn set_attention_only(&mut self, on: bool) {
+        self.filters.attention = on;
+    }
+
     fn rows(&mut self, sessions: &[Session]) -> &[Row] {
         if self.cached.as_ref().is_none_or(|(f, _)| f != &self.filters) {
             self.cached = Some((self.filters.clone(), visible_rows(sessions, &self.filters)));
@@ -212,10 +252,12 @@ impl List {
         if self.shown.is_none() {
             // A search or filter shows every match, so groups count as open without changing `groups`.
             let forced = self.filters.is_active();
+            let now = SystemTime::now();
             self.shown = Some(shown_rows(
                 &self.cached.as_ref().unwrap().1,
                 |i| forced || self.groups.is_expanded(group_id(&sessions[i])),
                 |i| display_status(&sessions[i]) == Status::Running,
+                |i| needs_attention(&sessions[i], now),
             ));
         }
         self.shown.as_deref().unwrap()
@@ -233,11 +275,12 @@ impl List {
 }
 
 /// Tree rows minus the descendants of collapsed groups. `expanded(i)` says whether the group of
-/// session `i` is open; `running(i)` whether session `i` is Running.
+/// session `i` is open; `running(i)` and `attention(i)` what session `i` adds to its groups' counts.
 fn shown_rows(
     tree: &[(usize, usize)],
     expanded: impl Fn(usize) -> bool,
     running: impl Fn(usize) -> bool,
+    attention: impl Fn(usize) -> bool,
 ) -> Vec<Row> {
     let mut rows = Vec::new();
     // Session indices of the shown ancestors of the current row.
@@ -254,6 +297,7 @@ fn shown_rows(
             parent: ancestors.last().copied(),
             descendants: below.len(),
             running: below.iter().filter(|row| running(row.0)).count(),
+            attention: below.iter().filter(|row| attention(row.0)).count(),
             expanded: open,
         });
         ancestors.push(index);
@@ -499,6 +543,8 @@ fn session_row(
             .layout(Layout::right_to_left(Align::Center)),
     );
     widgets::status_pill(&mut right, status);
+    // The bare attention number and its full words, when the row is too narrow for them.
+    let mut short = None;
     if has_group && !row.expanded {
         right.style_mut().interaction.selectable_labels = false;
         let small =
@@ -514,6 +560,32 @@ fn session_row(
             right.add(small(format!("{} running", row.running), theme::RUNNING));
             right.add_space(4.0);
             widgets::lamp(&mut right, theme::RUNNING);
+        }
+        if row.attention > 0 {
+            let color = theme::status_color(Status::Waiting);
+            let words = attention_words(row.attention);
+            let font = egui::FontId::proportional(theme::SMALL);
+            let width = right
+                .painter()
+                .layout_no_wrap(words.clone(), font, color)
+                .size()
+                .x;
+            right.add_space(theme::S2);
+            // Lamp, its gap and the gaps on both sides of the words.
+            let room = right.min_rect().left() - text_left - width - 14.0 - 2.0 * theme::S2;
+            let full = room >= NAME_ROOM;
+            let shown = if full {
+                words.clone()
+            } else {
+                row.attention.to_string()
+            };
+            let text = right.add(small(shown, color));
+            right.add_space(4.0);
+            widgets::lamp(&mut right, color);
+            if !full {
+                let left = egui::pos2(right.min_rect().left(), text.rect.top());
+                short = Some((egui::Rect::from_min_max(left, text.rect.max), words));
+            }
         }
     }
     let text_rect = egui::Rect::from_min_max(
@@ -552,6 +624,12 @@ fn session_row(
     );
     // Re-register after the child labels so the row stays the topmost click target.
     let clicked = ui.interact(rect, id, egui::Sense::click()).clicked();
+    if let Some((area, words)) = short {
+        // Above the row, or its tooltip never shows; hover only, so clicks still reach the row.
+        let hint = ui.interact(area, id.with("attention"), egui::Sense::hover());
+        hint.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &words));
+        hint.on_hover_text(words);
+    }
     if has_group {
         let center = egui::pos2(slot_left + 8.0, rect.center().y);
         let ctx = ui.ctx().clone();
@@ -965,15 +1043,167 @@ mod tests {
         assert!(list.cached.is_none() && list.shown.is_none());
     }
 
+    fn failed(id: &str, age: u64) -> Session {
+        Session {
+            id: id.into(),
+            name: Some(id.into()),
+            task_state: Some(crate::model::TaskState::Failed),
+            last_activity: Some(SystemTime::now() - Duration::from_secs(age)),
+            ..session()
+        }
+    }
+
+    #[test]
+    fn attention_takes_recent_sessions_with_a_status_that_waits_for_the_user() {
+        use crate::model::{ProcState, TaskState, TurnState};
+        let now = UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let at = |age| Some(now - Duration::from_secs(age));
+        let with = |proc_state, turn_state, task_state| Session {
+            proc_state,
+            turn_state,
+            task_state,
+            last_activity: at(60),
+            ..session()
+        };
+        let task = |state| with(ProcState::Unknown, TurnState::Unknown, Some(state));
+        for wanted in [
+            task(TaskState::Question),
+            task(TaskState::Blocked),
+            task(TaskState::Partial),
+            task(TaskState::Failed),
+            with(
+                ProcState::Alive,
+                TurnState::Failed { rate_limited: true },
+                None,
+            ),
+            with(ProcState::Dead, TurnState::InProgress, None),
+        ] {
+            assert!(needs_attention(&wanted, now), "{wanted:?}");
+        }
+        for unwanted in [
+            task(TaskState::Completed),
+            with(ProcState::Alive, TurnState::InProgress, None),
+            with(ProcState::Alive, TurnState::Done, None),
+            with(ProcState::Unknown, TurnState::Unknown, None),
+        ] {
+            assert!(!needs_attention(&unwanted, now), "{unwanted:?}");
+        }
+        let day = 24 * 60 * 60;
+        let mut session = task(TaskState::Failed);
+        for (time, wanted) in [(at(day), true), (at(day + 1), false), (None, false)] {
+            session.last_activity = time;
+            assert_eq!(needs_attention(&session, now), wanted, "{time:?}");
+        }
+        assert_eq!(attention_words(1), "1 needs attention");
+        assert_eq!(attention_words(12), "12 need attention");
+    }
+
+    #[test]
+    fn attention_filter_keeps_only_those_sessions_and_collapsed_parents_count_them() {
+        let child = |session: Session| Session {
+            parent_id: Some("p".into()),
+            ..session
+        };
+        let sessions = [
+            failed("p", 60),
+            child(failed("new", 60)),
+            child(failed("old", 2 * 24 * 60 * 60)),
+            Session {
+                id: "quiet".into(),
+                ..session()
+            },
+        ];
+        let mut list = List::default();
+        let parent = *list.rows(&sessions).iter().find(|r| r.index == 0).unwrap();
+        // The parent's own status is on its pill; the count is for what it hides.
+        assert_eq!((parent.descendants, parent.attention), (2, 1));
+        list.set_attention_only(true);
+        assert!(list.filters.is_active());
+        let shown: Vec<_> = list.rows(&sessions).iter().map(|r| r.index).collect();
+        assert_eq!(shown, [0, 1]);
+        list.filters = Filters::default(); // what `Clear filters` does
+        assert_eq!(list.rows(&sessions).len(), 2);
+    }
+
+    #[test]
+    fn collapsed_row_shows_attention_words_only_with_room_for_the_name() {
+        let sessions = [
+            failed("p", 60),
+            Session {
+                parent_id: Some("p".into()),
+                ..failed("c", 60)
+            },
+        ];
+        for (width, words) in [(640.0, true), (400.0, false)] {
+            let ctx = egui::Context::default();
+            fonts::install(&ctx);
+            ctx.enable_accesskit();
+            let mut list = List::default();
+            let mut selected = None;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 600.0),
+                )),
+                ..Default::default()
+            };
+            let mut frame = |events| {
+                let input = egui::RawInput {
+                    events,
+                    ..input.clone()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    session_list(
+                        ui,
+                        &sessions,
+                        Path::new("example"),
+                        Ok(true),
+                        &mut selected,
+                        &mut list,
+                    );
+                });
+                out.textures_delta.clear();
+                out.platform_output.accesskit_update
+            };
+            frame(Vec::new());
+            let nodes = frame(Vec::new()).unwrap().nodes;
+            let texts: Vec<_> = nodes
+                .iter()
+                .filter_map(|(_, node)| node.value().or(node.label()))
+                .collect();
+            assert!(texts.contains(&"1 needs attention"), "{width}: {texts:?}");
+            assert_eq!(!texts.contains(&"1"), words, "{width}: {texts:?}");
+            // The bare number's tooltip area lies above the row; a click there still selects it.
+            let number = nodes.iter().find(|(_, node)| node.value() == Some("1"));
+            if let Some(b) = number.and_then(|(_, node)| node.bounds()) {
+                let at = egui::pos2((b.x0 + b.x1) as f32 / 2.0, (b.y0 + b.y1) as f32 / 2.0);
+                let press = |pressed| egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                };
+                frame(vec![
+                    egui::Event::PointerMoved(at),
+                    press(true),
+                    press(false),
+                ]);
+                assert!(selected.is_some());
+            }
+        }
+    }
+
     #[test]
     fn shown_rows_hide_collapsed_descendants() {
         // a(0) b(1) c(2) d(1) e(0) f(1)
         let tree: Vec<_> = [0, 1, 2, 1, 0, 1].into_iter().enumerate().collect();
-        let shown = |open: &[usize]| shown_rows(&tree, |i| open.contains(&i), |i| i == 2);
+        let shown =
+            |open: &[usize]| shown_rows(&tree, |i| open.contains(&i), |i| i == 2, |i| i == 3);
         let rows = shown(&[]);
         assert_eq!(rows.iter().map(|r| r.index).collect::<Vec<_>>(), [0, 4]);
         assert_eq!((rows[0].descendants, rows[0].running), (3, 1));
         assert_eq!((rows[1].descendants, rows[1].running), (1, 0));
+        assert_eq!((rows[0].attention, rows[1].attention), (1, 0));
         assert!(rows.iter().all(|r| !r.expanded && r.parent.is_none()));
 
         let rows = shown(&[0]);

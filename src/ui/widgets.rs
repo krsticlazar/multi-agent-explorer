@@ -376,6 +376,51 @@ pub fn stat(ui: &mut Ui, lamp_color: Option<Color32>, value: &str, label: &str) 
     });
 }
 
+fn lamp_toggle_galley(ui: &Ui, text: &str) -> Arc<Galley> {
+    galley(ui, text, FontId::proportional(theme::BODY))
+}
+
+/// The width `lamp_toggle` takes for `text`.
+pub fn lamp_toggle_width(ui: &Ui, text: &str) -> f32 {
+    8.0 + 10.0 + theme::S1 + lamp_toggle_galley(ui, text).size().x + 8.0
+}
+
+/// A lamp and a text that switch a filter on and off; `label` is the accessible name.
+pub fn lamp_toggle(ui: &mut Ui, color: Color32, text: &str, label: &str, on: bool) -> Response {
+    let size = vec2(lamp_toggle_width(ui, text), 24.0);
+    let text = lamp_toggle_galley(ui, text);
+    let enabled = ui.is_enabled();
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::Button, enabled, on, label));
+    let hover = motion::hover(ui.ctx(), response.id.with("hover"), response.hovered());
+    let (fill, stroke) = if on {
+        (theme::ACCENT_SOFT, theme::ACCENT.gamma_multiply(0.45))
+    } else {
+        (
+            theme::CONTROL.lerp_to_gamma(theme::CONTROL_HOVER, hover),
+            theme::CONTROL_STROKE.lerp_to_gamma(theme::CONTROL_STROKE_HOVER, hover),
+        )
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, theme::R_SM, fill);
+    painter.rect_stroke(
+        rect,
+        theme::R_SM,
+        Stroke::new(1.0, stroke),
+        StrokeKind::Inside,
+    );
+    paint_lamp(painter, pos2(rect.left() + 13.0, rect.center().y), color);
+    let at = pos2(
+        rect.left() + 18.0 + theme::S1,
+        rect.center().y - text.size().y / 2.0,
+    );
+    painter.galley(at, text, theme::TEXT_PRIMARY);
+    if response.has_focus() {
+        focus_ring(painter, rect, theme::R_SM);
+    }
+    response
+}
+
 pub fn section_heading(ui: &mut Ui, icon: Option<&str>, text: &str) {
     ui.add_space(theme::S2);
     ui.horizontal(|ui| {
