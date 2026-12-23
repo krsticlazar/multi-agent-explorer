@@ -109,6 +109,21 @@ impl App {
             .into_owned()
     }
 
+    fn take(&mut self, snapshot: Refresh) {
+        self.partial = snapshot.errors;
+        // Keep the last complete view during transient read failures, but not past the stale
+        // limit: a lasting error must not freeze the rows.
+        if self.partial.is_empty() || !self.has_complete || stale(self.last_result.elapsed()) {
+            self.last_result = snapshot.finished;
+            self.has_complete = self.partial.is_empty();
+            self.filters.invalidate();
+            self.sessions = snapshot.sessions;
+            self.plan = snapshot.plan;
+            self.scanned = true;
+        }
+        self.scan_error = None;
+    }
+
     fn header(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -214,19 +229,7 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         loop {
             match self.refreshes.try_recv() {
-                Ok(Some(snapshot)) => {
-                    self.partial = snapshot.errors;
-                    // Keep the last complete view during transient read failures.
-                    if self.partial.is_empty() || !self.has_complete {
-                        self.last_result = snapshot.finished;
-                        self.has_complete = self.partial.is_empty();
-                        self.filters.invalidate();
-                        self.sessions = snapshot.sessions;
-                        self.plan = snapshot.plan;
-                        self.scanned = true;
-                    }
-                    self.scan_error = None;
-                }
+                Ok(Some(snapshot)) => self.take(snapshot),
                 Ok(None) => self.scan_error = Some(ScanError::UnreadableFolder),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
@@ -364,6 +367,75 @@ fn right_aligned<R>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{Session, Tokens};
+
+    fn app() -> App {
+        App {
+            root: PathBuf::from("example"),
+            refreshes: mpsc::channel().1,
+            _cancel: mpsc::channel().0,
+            last_result: Instant::now(),
+            has_complete: false,
+            partial: Vec::new(),
+            sessions: Vec::new(),
+            plan: None,
+            scanned: false,
+            scan_error: None,
+            selected: None,
+            filters: explorer::List::default(),
+            tab: Tab::Sessions,
+        }
+    }
+
+    fn session(id: &str) -> Session {
+        Session {
+            provider: Provider::Codex,
+            id: id.into(),
+            name: None,
+            role: None,
+            model: None,
+            effort: None,
+            cwd: None,
+            git_branch: None,
+            parent_id: None,
+            task_id: None,
+            start: None,
+            last_activity: None,
+            tokens: Tokens::default(),
+            proc_state: Default::default(),
+            turn_state: Default::default(),
+            task_state: None,
+        }
+    }
+
+    fn snapshot(ids: &[&str], errors: &[&'static str]) -> Refresh {
+        Refresh {
+            sessions: ids.iter().map(|id| session(id)).collect(),
+            plan: None,
+            finished: Instant::now(),
+            errors: errors.to_vec(),
+        }
+    }
+
+    #[test]
+    fn a_lasting_read_error_does_not_freeze_the_rows() {
+        let mut app = app();
+        let ids = |app: &App| {
+            let ids = app.sessions.iter().map(|s| s.id.clone());
+            ids.collect::<Vec<_>>()
+        };
+        app.take(snapshot(&["old"], &[]));
+        app.take(snapshot(&["new"], &["sessions.json"]));
+        assert_eq!(ids(&app), ["old"]);
+        app.last_result = Instant::now() - REFRESH * 2;
+        app.take(snapshot(&["new"], &["sessions.json"]));
+        assert_eq!(ids(&app), ["new"]);
+        assert_eq!(app.partial, ["sessions.json"]);
+        // Still incomplete: every later scan is shown, not only one per stale period.
+        app.take(snapshot(&["newer"], &["sessions.json"]));
+        assert_eq!(ids(&app), ["newer"]);
+    }
+
     #[test]
     fn overdue_after_two_poll_intervals() {
         assert!(!stale(REFRESH));
