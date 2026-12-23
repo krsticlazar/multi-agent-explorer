@@ -76,9 +76,9 @@ Display status, in this order:
 - **Failed** if the last event is `turn.failed`, or a Claude API error.
 - **Waiting** if the process is alive and its Claude live file says `waiting`.
 - **Running** if the process is alive and a turn is in progress.
-- **Idle** if the process is alive and its last turn is done.
+- **Idle** if the process is alive and its last turn is done, for a top-level session.
 - **Completed, Partial, Blocked, Question, or Failed** from `report.md`.
-- **Completed** if the last turn finished and the process is known dead.
+- **Completed** if the last turn finished and the process is known dead, or it is a child session and the process is alive.
 - **Interrupted** for an explicit abort, or for an unfinished turn when the process is known dead.
 - **Unknown** otherwise.
 

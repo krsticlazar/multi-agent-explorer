@@ -11,7 +11,8 @@ pub fn display_status(session: &Session) -> Status {
         ) => return Status::Failed,
         (ProcState::Alive, TurnState::Waiting) => return Status::Waiting,
         (ProcState::Alive, TurnState::InProgress) => return Status::Running,
-        (ProcState::Alive, TurnState::Done) => return Status::Idle,
+        // A finished child is done with its work even while its lead keeps the process open.
+        (ProcState::Alive, TurnState::Done) if session.parent_id.is_none() => return Status::Idle,
         _ => {}
     }
 
@@ -22,7 +23,7 @@ pub fn display_status(session: &Session) -> Status {
         Some(TaskState::Question) => Status::Question,
         Some(TaskState::Failed) => Status::Failed,
         None => match (session.proc_state, session.turn_state) {
-            (ProcState::Dead, TurnState::Done) => Status::Completed,
+            (ProcState::Alive | ProcState::Dead, TurnState::Done) => Status::Completed,
             (_, TurnState::Interrupted) | (ProcState::Dead, TurnState::InProgress) => {
                 Status::Interrupted
             }
@@ -112,6 +113,28 @@ mod tests {
             ..session()
         };
         assert_eq!(display_status(&session), Status::Waiting);
+    }
+
+    #[test]
+    fn finished_child_of_a_live_lead_is_completed_unless_its_report_says_otherwise() {
+        for (task_state, child) in [
+            (None, Status::Completed),
+            (Some(TaskState::Completed), Status::Completed),
+            (Some(TaskState::Partial), Status::Partial),
+            (Some(TaskState::Blocked), Status::Blocked),
+            (Some(TaskState::Question), Status::Question),
+            (Some(TaskState::Failed), Status::Failed),
+        ] {
+            let mut session = Session {
+                proc_state: ProcState::Alive,
+                turn_state: TurnState::Done,
+                task_state,
+                ..session()
+            };
+            assert_eq!(display_status(&session), Status::Idle);
+            session.parent_id = Some("lead".into());
+            assert_eq!(display_status(&session), child);
+        }
     }
 
     #[test]

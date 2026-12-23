@@ -53,8 +53,8 @@ The list is a plain text file outside your projects: `%APPDATA%\max\workspaces.t
 | --- | --- |
 | Running | The process is alive and working on a turn. |
 | Waiting | Claude Code reports that the session is waiting for you. |
-| Idle | The process is alive and its last turn is done. |
-| Completed | The last turn finished and the process has ended. |
+| Idle | The process is alive and its last turn is done. Top-level sessions only. |
+| Completed | The last turn finished and the process has ended. A subagent or other child session is Completed as soon as its turn finishes. |
 | Interrupted | The turn was aborted, or the process ended in the middle of it. |
 | Rate Limited | The last turn ended with a usage or rate limit error. |
 | Failed | The last turn failed, for example with an API error. |
