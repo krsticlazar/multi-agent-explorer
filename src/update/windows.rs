@@ -298,22 +298,46 @@ fn path_key(path: &Path) -> String {
 }
 
 /// Called first in `main` for a GUI start. Err(message) when an update of this exe is in progress
-/// and this new instance must not start. Otherwise removes leftover update files of this exe.
+/// and this new instance must not start. Otherwise removes a leftover download of this exe, but not
+/// `<exe>.update-old`: until a window has opened, it may be the only version that works.
 pub fn startup(updated: bool) -> Result<(), String> {
     if updated {
         return Ok(()); // the old process still holds the lock; it is waiting for this start
     }
-    let Ok(exe) = super::current_exe() else {
-        return Ok(());
-    };
-    let name = mutex_name(&exe);
+    match super::current_exe() {
+        Ok(exe) => startup_at(&exe),
+        Err(_) => Ok(()),
+    }
+}
+
+fn startup_at(exe: &Path) -> Result<(), String> {
+    let name = mutex_name(exe);
     let handle = unsafe { OpenMutexW(SYNCHRONIZE, 0, name.as_ptr()) };
     if !handle.is_null() {
         drop(Handle(handle));
         return Err("MAX is being updated. Start it again in a few seconds.".to_owned());
     }
-    remove_leftovers(&exe);
+    let _ = fs::remove_file(staging_path(exe));
     Ok(())
+}
+
+/// Called once the window exists, only in a normal start: this version works, so a `.update-old`
+/// left by an earlier update can go. One attempt; the next start tries again.
+pub fn remove_old_exe() {
+    if let Ok(exe) = super::current_exe() {
+        remove_old(&exe);
+    }
+}
+
+fn remove_old(exe: &Path) {
+    let old = old_path(exe);
+    // Held while deleting, because a running update rolls back to this file. Only taken when there
+    // is one, since a MAX starting meanwhile refuses to start.
+    if old.exists()
+        && let Ok(_held) = lock(exe)
+    {
+        let _ = fs::remove_file(old);
+    }
 }
 
 /// Removes `<exe>.update-new` and `<exe>.update-old`, one attempt each. True if one is left.
@@ -454,14 +478,40 @@ mod tests {
     }
 
     #[test]
-    fn startup_removes_leftover_files_only() {
-        let dir = Dir::new("leftover");
+    fn startup_removes_the_download_and_keeps_the_old_exe() {
+        let dir = Dir::new("startup");
         let exe = dir.file("max.exe", "keep");
         dir.file("max.exe.update-new", "x");
-        dir.file("max.exe.update-old", "x");
-        assert!(!remove_leftovers(&exe));
-        assert!(!staging_path(&exe).exists() && !old_path(&exe).exists());
+        dir.file("max.exe.update-old", "old");
+        startup_at(&exe).unwrap();
+        assert!(!staging_path(&exe).exists());
+        assert_eq!(fs::read_to_string(old_path(&exe)).unwrap(), "old");
         assert_eq!(fs::read_to_string(&exe).unwrap(), "keep");
+    }
+
+    #[test]
+    fn a_window_removes_the_old_exe() {
+        let dir = Dir::new("opened");
+        let exe = dir.file("max.exe", "keep");
+        dir.file("max.exe.update-old", "old");
+        remove_old(&exe);
+        assert!(!old_path(&exe).exists());
+        assert_eq!(fs::read_to_string(&exe).unwrap(), "keep");
+        // The lock is released again.
+        drop(lock(&exe).unwrap());
+    }
+
+    #[test]
+    fn the_old_exe_stays_while_an_update_holds_the_lock() {
+        let dir = Dir::new("updating");
+        let exe = dir.file("max.exe", "new");
+        dir.file("max.exe.update-old", "old");
+        dir.file("max.exe.update-new", "x");
+        let held = lock(&exe).unwrap();
+        remove_old(&exe);
+        assert!(startup_at(&exe).is_err());
+        assert!(old_path(&exe).exists() && staging_path(&exe).exists());
+        drop(held);
     }
 
     #[test]

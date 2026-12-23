@@ -84,6 +84,8 @@ fn run(folder: Option<PathBuf>, transparent: bool, updated: bool) -> eframe::Res
             #[cfg(windows)]
             if updated {
                 update::windows::confirm_started();
+            } else {
+                update::windows::remove_old_exe();
             }
             Ok(Box::new(ui::Launcher::new(
                 &cc.egui_ctx,
