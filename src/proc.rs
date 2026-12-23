@@ -261,16 +261,68 @@ fn interactive_codex(name: &OsStr, args: &[OsString]) -> bool {
         && name
             .to_str()
             .is_some_and(|name| matches!(name.to_ascii_lowercase().as_str(), "codex" | "codex.exe"))
-        && (resume_name(args).is_some()
-            || !args.iter().skip(1).any(|arg| {
-                arg.to_str().is_some_and(|arg| {
-                    matches!(
-                        arg,
-                        "exec" | "app-server" | "exec-server" | "mcp-server" | "mcp"
-                    )
-                })
-            }))
+        // The first command word decides; a word after `resume` or `fork` is a name or a prompt.
+        && !args
+            .windows(2)
+            .filter(|pair| !pair[0].to_str().is_some_and(|flag| VALUE_FLAGS.contains(&flag)))
+            .filter_map(|pair| pair[1].to_str())
+            .find(|arg| matches!(*arg, "resume" | "fork") || NONINTERACTIVE.contains(arg))
+            .is_some_and(|arg| NONINTERACTIVE.contains(&arg))
 }
+
+/// `codex --help` 0.179.0; `mcp-server` is from older releases.
+const NONINTERACTIVE: &[&str] = &[
+    "exec",
+    "e",
+    "review",
+    "login",
+    "logout",
+    "mcp",
+    "mcp-server",
+    "plugin",
+    "app-server",
+    "remote-control",
+    "app",
+    "completion",
+    "update",
+    "doctor",
+    "sandbox",
+    "debug",
+    "queue",
+    "archive",
+    "delete",
+    "migrate-rollouts",
+    "migrate-nfs-db",
+    "unarchive",
+    "exec-server",
+    "features",
+    "help",
+];
+
+/// Options whose next argument is a value, so it is never a command word.
+const VALUE_FLAGS: &[&str] = &[
+    "-c",
+    "--config",
+    "--enable",
+    "--disable",
+    "--remote",
+    "--remote-auth-token-env",
+    "--env",
+    "-i",
+    "--image",
+    "-m",
+    "--model",
+    "--local-provider",
+    "-p",
+    "--profile",
+    "-s",
+    "--sandbox",
+    "-C",
+    "--cd",
+    "--add-dir",
+    "-a",
+    "--ask-for-approval",
+];
 
 /// The thread id after a `resume` argument, lowercased. `codex fork <id>` is left out on purpose:
 /// it starts a new thread, so the id names only the source.
@@ -431,6 +483,19 @@ mod tests {
             OsStr::new("codex.exe"),
             &args(&["codex", "-c", "x", "app-server"])
         ));
+        let codex = |list: &[&str]| interactive_codex(OsStr::new("codex"), &args(list));
+        for name in NONINTERACTIVE {
+            assert!(!codex(&["codex", name]), "{name}");
+            assert!(!codex(&["codex", "-m", "synthetic", name]), "{name}");
+            // The same word as an option value or after `resume` or `fork` is not a command.
+            assert!(codex(&["codex", "-p", name]), "{name}");
+            assert!(codex(&["codex", "resume", "--last", name]), "{name}");
+            assert!(codex(&["codex", "fork", "--last", name]), "{name}");
+        }
+        assert!(!codex(&["codex", "review"]));
+        assert!(!codex(&["codex", "e", "-"]));
+        assert!(codex(&["codex", "agents"]));
+        assert!(codex(&["codex", "please review this"]));
     }
 
     #[test]
