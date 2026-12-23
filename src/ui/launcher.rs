@@ -217,14 +217,15 @@ impl Launcher {
         });
         ui.add_space(theme::S6);
         if let Some(error) = &self.error {
-            ui.horizontal(|ui| {
+            // Top-aligned, so the icon stays at the first line of a wrapped error.
+            ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = theme::S2;
                 ui.label(
                     RichText::new(icons::ALERT)
                         .font(fonts::icon(theme::BODY))
                         .color(theme::FAILED),
                 );
-                ui.label(RichText::new(error).color(theme::FAILED));
+                ui.add(Label::new(RichText::new(error).color(theme::FAILED)).wrap());
             });
             ui.add_space(theme::S4);
         }
@@ -730,6 +731,40 @@ mod tests {
             let focused = after(tab.clone()).unwrap();
             assert!(window.contains_rect(focused), "{focused:?}");
         }
+    }
+
+    /// Where a text containing `needle` was painted, and in how many lines.
+    fn painted(output: &egui::FullOutput, needle: &str) -> Option<(egui::Rect, usize)> {
+        output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.job.text.contains(needle) => Some((
+                    text.galley.rect.translate(text.pos.to_vec2()),
+                    text.galley.rows.len(),
+                )),
+                _ => None,
+            })
+    }
+
+    #[test]
+    fn a_long_error_wraps_inside_the_window() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut launcher = Launcher::new(&ctx, None, false, false);
+        launcher.error = Some(format!("Not a folder: C:\\{}", "long-name\\".repeat(30)));
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(453.0, 600.0));
+        let input = egui::RawInput {
+            screen_rect: Some(window),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| launcher.list(ui));
+        output.textures_delta.clear();
+        let (rect, lines) = painted(&output, "Not a folder").unwrap();
+        assert!(
+            lines > 1 && window.x_range().contains(rect.right()),
+            "{lines} {rect:?}"
+        );
     }
 
     #[test]
