@@ -166,6 +166,10 @@ impl ClaudeFile {
                 });
                 self.turn_state = if self.handed_back {
                     TurnState::Done
+                } else if row["isApiErrorMessage"].as_bool() == Some(true) {
+                    TurnState::Failed {
+                        rate_limited: row["error"].as_str() == Some("rate_limit"),
+                    }
                 } else {
                     match message["stop_reason"].as_str() {
                         Some("end_turn") => TurnState::Done,
@@ -197,7 +201,11 @@ impl ClaudeFile {
                     TurnState::InProgress
                 };
             }
-            Some("system") if row["subtype"].as_str() == Some("turn_duration") => {
+            // The duration row also follows a failed turn.
+            Some("system")
+                if row["subtype"].as_str() == Some("turn_duration")
+                    && !matches!(self.turn_state, TurnState::Failed { .. }) =>
+            {
                 self.turn_state = TurnState::Done;
             }
             // `/rename` writes custom-title; Claude Code writes its generated title as ai-title.
@@ -559,6 +567,22 @@ mod tests {
         file.feed(r#"{"sessionId":"p","agentId":"a","type":"assistant","message":{"stop_reason":"tool_use","content":[{"type":"tool_use","name":"SubagentHandback"}]}}"#);
         file.feed(r#"{"type":"user","message":{"content":[{"type":"tool_result"}]}}"#);
         assert_eq!(file.session().unwrap().turn_state, TurnState::Done);
+    }
+
+    #[test]
+    fn api_error_fails_the_turn_until_the_next_prompt() {
+        for (error, rate_limited) in [("rate_limit", true), ("server_error", false)] {
+            let mut file = ClaudeFile::new(Path::new("main.jsonl"));
+            file.feed(&format!(
+                r#"{{"sessionId":"main","type":"assistant","isApiErrorMessage":true,"error":"{error}","message":{{"stop_reason":"stop_sequence"}}}}"#
+            ));
+            let failed = TurnState::Failed { rate_limited };
+            assert_eq!(file.session().unwrap().turn_state, failed);
+            file.feed(r#"{"type":"system","subtype":"turn_duration"}"#);
+            assert_eq!(file.session().unwrap().turn_state, failed);
+            file.feed(r#"{"type":"user","message":{"content":"synthetic prompt"}}"#);
+            assert_eq!(file.session().unwrap().turn_state, TurnState::InProgress);
+        }
     }
 
     #[test]

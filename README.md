@@ -55,8 +55,8 @@ The list is a plain text file outside your projects: `%APPDATA%\max\workspaces.t
 | Idle | The process is alive and its last turn is done. |
 | Completed | The last turn finished and the process has ended. |
 | Interrupted | The turn was aborted, or the process ended in the middle of it. |
-| Rate Limited | The latest event reports a usage or rate limit. |
-| Failed | The latest event failed. |
+| Rate Limited | The last turn ended with a usage or rate limit error. |
+| Failed | The last turn failed, for example with an API error. |
 | Unknown | There is no reliable signal. |
 
 For starter projects, MAX also shows the status a worker wrote in its `report.md`: Completed, Partial, Blocked, Question or Failed.

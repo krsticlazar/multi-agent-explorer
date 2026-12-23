@@ -73,7 +73,7 @@ We keep three separate facts and never merge them silently:
 
 Display status, in this order:
 - **Rate Limited** if the last event is a failure or error that mentions a usage or rate limit.
-- **Failed** if the last event is `turn.failed`.
+- **Failed** if the last event is `turn.failed`, or a Claude API error.
 - **Running** if the process is alive and a turn is in progress.
 - **Idle** if the process is alive and its last turn is done.
 - **Completed, Partial, Blocked, Question, or Failed** from `report.md`.
