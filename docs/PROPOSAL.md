@@ -74,6 +74,7 @@ We keep three separate facts and never merge them silently:
 Display status, in this order:
 - **Rate Limited** if the last event is a failure or error that mentions a usage or rate limit.
 - **Failed** if the last event is `turn.failed`, or a Claude API error.
+- **Waiting** if the process is alive and its Claude live file says `waiting`.
 - **Running** if the process is alive and a turn is in progress.
 - **Idle** if the process is alive and its last turn is done.
 - **Completed, Partial, Blocked, Question, or Failed** from `report.md`.
@@ -81,7 +82,7 @@ Display status, in this order:
 - **Interrupted** for an explicit abort, or for an unfinished turn when the process is known dead.
 - **Unknown** otherwise.
 
-"Waiting" stays reserved until we find a reliable signal for it.
+Codex has no signal for "Waiting", so only Claude Code sessions show it.
 
 ### Q9. Can we open a session in the official desktop app?
 

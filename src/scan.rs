@@ -434,7 +434,15 @@ impl Scanner {
             if record.name.is_some() {
                 session.name.clone_from(&record.name);
             }
-            if session.proc_state == ProcState::Alive
+            // A record left by a dead process must not speak for the session.
+            if !matches!(session.turn_state, TurnState::Failed { .. })
+                && records.iter().copied().any(|record| {
+                    record.status.as_deref() == Some("waiting")
+                        && processes.claude_state(&[record], false, None, wall) == ProcState::Alive
+                })
+            {
+                session.turn_state = TurnState::Waiting;
+            } else if session.proc_state == ProcState::Alive
                 && session.turn_state == TurnState::Unknown
                 && record.status.as_deref() == Some("idle")
             {
@@ -1440,6 +1448,131 @@ mod tests {
         scanner.snapshot(&processes, now + Duration::from_secs(25));
         assert_eq!(scanner.errors, ["Processes"]);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_a_live_record_that_says_waiting_makes_a_session_wait() {
+        use serde_json::json;
+
+        let root = std::env::temp_dir().join(format!("max-waiting-{}", std::process::id()));
+        let transcripts = root.join("claude/projects/p");
+        let live = root.join("claude/sessions");
+        let subagents = transcripts.join("waiting-done/subagents");
+        for path in [&live, &subagents] {
+            fs::create_dir_all(path).unwrap();
+        }
+        let cwd = root.to_str().unwrap();
+        let processes = Processes::refresh(&root);
+        // This test process stands in for a live Claude Code process.
+        let pid = sysinfo::Pid::from_u32(std::process::id());
+        let mut system = sysinfo::System::new().unwrap();
+        system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
+        let started = system.process(pid).unwrap().start_time() * 1000;
+
+        let done = json!({"type": "system", "subtype": "turn_duration"});
+        let error = |error| json!({"type": "assistant", "isApiErrorMessage": true, "error": error});
+        let turns = [
+            ("done", done.clone(), TurnState::Done),
+            (
+                "open",
+                json!({"type": "user", "message": {"content": "synthetic"}}),
+                TurnState::InProgress,
+            ),
+            ("unknown", json!({}), TurnState::Unknown),
+            (
+                "stopped",
+                json!({"type": "user", "message": {"content": "[Request interrupted by user]"}}),
+                TurnState::Interrupted,
+            ),
+            (
+                "failed",
+                error("server_error"),
+                TurnState::Failed {
+                    rate_limited: false,
+                },
+            ),
+            (
+                "limited",
+                error("rate_limit"),
+                TurnState::Failed { rate_limited: true },
+            ),
+        ];
+        let write = |path: PathBuf, id: &str, agent: Option<&str>, mut row: serde_json::Value| {
+            row["sessionId"] = json!(id);
+            row["cwd"] = json!(cwd);
+            if let Some(agent) = agent {
+                row["agentId"] = json!(agent);
+            }
+            fs::write(path, format!("{row}\n")).unwrap();
+        };
+        let record = |file: &str, id: &str, status: Option<&str>, started: u64| {
+            let row = json!({"pid": pid.as_u32(), "startedAt": started, "sessionId": id,
+                "cwd": cwd, "status": status});
+            fs::write(live.join(format!("{file}.json")), row.to_string()).unwrap();
+        };
+        let mut expected = Vec::new();
+        for status in [
+            Some("waiting"),
+            Some("idle"),
+            Some("busy"),
+            Some("other"),
+            None,
+        ] {
+            for (name, row, turn) in &turns {
+                let id = format!("{}-{name}", status.unwrap_or("missing"));
+                write(
+                    transcripts.join(format!("{id}.jsonl")),
+                    &id,
+                    None,
+                    row.clone(),
+                );
+                record(&id, &id, status, started);
+                let turn = match (status, *turn) {
+                    (_, turn @ TurnState::Failed { .. }) => turn,
+                    (Some("waiting"), _) => TurnState::Waiting,
+                    (Some("idle"), TurnState::Unknown) => TurnState::Done,
+                    (_, turn) => turn,
+                };
+                expected.push((id, turn));
+            }
+        }
+        // A dead process left "waiting" behind, alone and beside a live record.
+        for id in ["dead", "stale"] {
+            write(
+                transcripts.join(format!("{id}.jsonl")),
+                id,
+                None,
+                done.clone(),
+            );
+            record(id, id, Some("waiting"), 0);
+            expected.push((id.to_owned(), TurnState::Done));
+        }
+        record("stale-live", "stale", Some("busy"), started);
+        write(
+            subagents.join("agent-child.jsonl"),
+            "waiting-done",
+            Some("child"),
+            done.clone(),
+        );
+        expected.push(("child".to_owned(), TurnState::Done));
+
+        let mut scanner = Scanner::new(&root);
+        scanner.claude_home = Some(root.join("claude"));
+        scanner.codex_home = None;
+        scanner.roots = HashSet::from([root.clone()]);
+        let sessions = scanner.snapshot(&processes, Instant::now());
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(sessions.len(), expected.len());
+        for (id, turn) in expected {
+            let session = sessions.iter().find(|s| s.id == id).unwrap();
+            assert_eq!(session.turn_state, turn, "{id}");
+            let proc_state = if id == "dead" {
+                ProcState::Dead
+            } else {
+                ProcState::Alive
+            };
+            assert_eq!(session.proc_state, proc_state, "{id}");
+        }
     }
 
     #[test]

@@ -9,6 +9,7 @@ pub fn display_status(session: &Session) -> Status {
                 rate_limited: false,
             },
         ) => return Status::Failed,
+        (ProcState::Alive, TurnState::Waiting) => return Status::Waiting,
         (ProcState::Alive, TurnState::InProgress) => return Status::Running,
         (ProcState::Alive, TurnState::Done) => return Status::Idle,
         _ => {}
@@ -100,6 +101,17 @@ mod tests {
             ..session()
         };
         assert_eq!(display_status(&session), Status::Idle);
+    }
+
+    #[test]
+    fn live_waiting_process_takes_precedence_over_task() {
+        let session = Session {
+            proc_state: ProcState::Alive,
+            turn_state: TurnState::Waiting,
+            task_state: Some(TaskState::Completed),
+            ..session()
+        };
+        assert_eq!(display_status(&session), Status::Waiting);
     }
 
     #[test]

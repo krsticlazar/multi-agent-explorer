@@ -38,6 +38,8 @@ pub enum TurnState {
     InProgress,
     Done,
     Interrupted,
+    /// A live Claude process says it waits for the user.
+    Waiting,
     Failed {
         rate_limited: bool,
     },
