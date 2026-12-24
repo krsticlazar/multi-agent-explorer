@@ -112,9 +112,17 @@ impl Launcher {
     }
 
     /// A fresh `App` restarts the scanner from scratch; the old one ends on its next send.
+    /// Only what the user chose to look at carries over.
     fn refresh(&mut self) {
-        if let Some(app) = &self.open {
-            self.open = Some(App::new(&self.ctx, app.root.clone()));
+        if let Some(old) = self.open.take() {
+            let mut app = App::new(&self.ctx, old.root);
+            // Kept while the session is not listed: nothing clears it before the first scan.
+            app.selected = old.selected;
+            app.tab = old.tab;
+            app.filters = old.filters;
+            // The cached rows index the old sessions.
+            app.filters.invalidate();
+            self.open = Some(app);
         }
     }
 
@@ -1222,6 +1230,39 @@ mod tests {
         assert!(sent(&mut launcher).is_some());
         refreshes.send(interrupted(0)).unwrap();
         assert_eq!(sent(&mut launcher).unwrap(), plain, "nobody waits");
+    }
+
+    #[test]
+    fn refresh_keeps_the_view_and_another_workspace_starts_clean() {
+        use crate::model::{ProcState, TurnState};
+        use crate::ui::{Tab, tests::crowded};
+
+        let (_, mut launcher, _) = start_page(960.0, 680.0, 0);
+        // Listed, so that nothing is saved; missing, so that no scan reads real session files.
+        let gone = |name| env::temp_dir().join(format!("max-{name}-{}", std::process::id()));
+        launcher.workspaces = vec![gone("view"), gone("other-view")];
+        launcher.open(gone("view"));
+        let sessions = crowded(&[(1, ProcState::Dead, TurnState::Done)]).sessions;
+        let selected = Some((sessions[0].provider, sessions[0].id.clone()));
+        let app = launcher.open.as_mut().unwrap();
+        app.sessions = sessions.clone();
+        app.selected = selected.clone();
+        app.tab = Tab::Overview;
+        app.filters.set_view(&sessions);
+
+        launcher.refresh();
+        let app = launcher.open.as_ref().unwrap();
+        assert!(app.sessions.is_empty() && !app.scanned);
+        assert!(app.selected == selected && app.tab == Tab::Overview);
+        // Search, role filter, attention filter, open group, cached rows.
+        let kept = ("find me", Some("Backend"), true, true, false);
+        assert_eq!(app.filters.view(&sessions[0]), kept);
+
+        launcher.open(gone("other-view"));
+        let app = launcher.open.as_ref().unwrap();
+        assert!(app.selected.is_none() && app.tab == Tab::Sessions);
+        let clean = ("", None, false, false, false);
+        assert_eq!(app.filters.view(&sessions[0]), clean);
     }
 
     #[test]

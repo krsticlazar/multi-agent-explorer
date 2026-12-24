@@ -283,6 +283,29 @@ impl List {
     }
 }
 
+#[cfg(test)]
+impl List {
+    /// Sets a search, two filters and an open group, and caches the rows of `sessions`.
+    pub(super) fn set_view(&mut self, sessions: &[Session]) {
+        self.filters.query = "find me".into();
+        self.filters.role = Some("Backend".into());
+        self.filters.attention = true;
+        self.toggle(group_id(&sessions[0]));
+        self.rows(sessions);
+    }
+
+    /// The search, role filter, attention filter, the group of `session`, and any cached rows.
+    pub(super) fn view(&self, session: &Session) -> (&str, Option<&str>, bool, bool, bool) {
+        (
+            &self.filters.query,
+            self.filters.role.as_deref(),
+            self.filters.attention,
+            self.groups.is_expanded(group_id(session)),
+            self.cached.is_some() || self.shown.is_some(),
+        )
+    }
+}
+
 /// Tree rows minus the descendants of collapsed groups. `expanded(i)` says whether the group of
 /// session `i` is open; `running(i)` and `attention(i)` what session `i` adds to its groups' counts.
 fn shown_rows(
