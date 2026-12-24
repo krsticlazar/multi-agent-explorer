@@ -164,7 +164,7 @@ Self-update (merged 2026-12-21, first released in v0.1.4)
 - `release.yml` now checks the tag against the Cargo.toml version, signs `SHA256SUMS.txt` and publishes the release only after all assets are uploaded. It cannot run while Actions is billing-locked, so releases are made locally.
 
 Done in v0.1.5 (branch `fixes-0.1.5`, merged 2026-12-22)
-- Codex sessions were missing for three reasons, all fixed: Codex now compresses older rollouts to `.jsonl.zst` (674 of 809 files on the owner's PC), MAX looked only at the newest 14 days, and a forked thread took the ID of its source because its file repeats that header. one project went from 0 to 214 sessions.
+- Codex sessions were missing for three reasons, all fixed: Codex now compresses older rollouts to `.jsonl.zst` (674 of 809 files on the owner's PC), MAX looked only at the newest 14 days, and a forked thread took the ID of its source because its file repeats that header. One project went from 0 to 214 sessions.
 - Compressed files are read once with `zstd` (the pure Rust `ruzstd` took 3x as long) on up to four threads. Conversation rows are recognized by prefix and not parsed.
 - Idle CPU with a project open fell from 4-7% to about 2% of one core: files of other projects are rechecked once a minute, folder listings no longer open every file, and the window repaints after a scan instead of every second.
 - Removed the clock, the Live pill and the Running lamp pulse. `Refresh error` and `Stale` still show.

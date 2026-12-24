@@ -302,13 +302,13 @@ title `Workspaces` and one line of secondary text, then a glass card with a
 missing folder reads `(missing)` and cannot be opened; folders are checked in
 the background, and a row looks normal until its answer. Hovered rows fade in
 `ROW_HOVER`; the whole row opens the folder, at once and without checking it
-first: if it cannot be read, the dashboard shows `Folder not readable`. Below sit the primary **Open folder...** and
-the secondary **Add folder...**, then the list file path in Small tertiary
-text. When the list is longer than the window, only the rows inside the card
-scroll: the title, the buttons and the path stay in place, and a thin scroll
-bar shows without hovering. A window too low to give the rows 80 pt scrolls
-the whole page instead. A long error above the card wraps. With no
-workspaces, the card is replaced by an empty state.
+first: if it cannot be read, the dashboard shows `Folder not readable`. Below
+sit the primary **Open folder...** and the secondary **Add folder...**, then
+the list file path in Small tertiary text. When the list is longer than the
+window, only the rows inside the card scroll: the title, the buttons and the
+path stay in place, and a thin scroll bar shows without hovering. A window too
+low to give the rows 80 pt scrolls the whole page instead. A long error above
+the card wraps. With no workspaces, the card is replaced by an empty state.
 
 ## Glass levels
 
