@@ -25,9 +25,12 @@ pub struct Launcher {
     ctx: egui::Context,
     workspaces: Vec<PathBuf>,
     /// Whether a saved folder exists, as far as the background checks have answered.
-    exists: HashMap<PathBuf, bool>,
-    check_sender: mpsc::Sender<(PathBuf, bool)>,
-    checks: mpsc::Receiver<(PathBuf, bool)>,
+    /// With the number of the check that said so.
+    exists: HashMap<PathBuf, (bool, u64)>,
+    /// The number of the latest check; a slow older one must not overwrite a newer answer.
+    check_count: u64,
+    check_sender: mpsc::Sender<(PathBuf, bool, u64)>,
+    checks: mpsc::Receiver<(PathBuf, bool, u64)>,
     open: Option<App>,
     error: Option<String>,
     title: String,
@@ -67,6 +70,7 @@ impl Launcher {
             ctx: ctx.clone(),
             workspaces: load(),
             exists: HashMap::new(),
+            check_count: 0,
             check_sender,
             checks,
             open: None,
@@ -91,10 +95,14 @@ impl Launcher {
             self.error = Some(format!("Not a folder: {}", folder.display()));
             return;
         }
-        // It is there now, whatever an older check said.
-        self.exists.insert(folder.clone(), true);
+        self.found(folder.clone());
         self.remember(folder.clone());
         self.open = Some(App::new(&self.ctx, folder));
+    }
+
+    /// It is there now, whatever a check that was already started still says.
+    fn found(&mut self, folder: PathBuf) {
+        self.exists.insert(folder, (true, self.check_count));
     }
 
     /// A fresh `App` restarts the scanner from scratch; the old one ends on its next send.
@@ -106,13 +114,15 @@ impl Launcher {
 
     /// Checks every saved folder off the UI thread, each on its own thread: an unreachable
     /// network path can block for many seconds, and must not hold back the others.
-    fn check_folders(&self) {
+    fn check_folders(&mut self) {
+        self.check_count += 1;
+        let number = self.check_count;
         for folder in self.workspaces.clone() {
             let (results, ctx) = (self.check_sender.clone(), self.ctx.clone());
             // A thread that cannot start leaves the row as it was.
             let _ = std::thread::Builder::new().spawn(move || {
                 let exists = folder.is_dir();
-                if results.send((folder, exists)).is_ok() {
+                if results.send((folder, exists, number)).is_ok() {
                     ctx.request_repaint();
                 }
             });
@@ -120,9 +130,10 @@ impl Launcher {
     }
 
     fn receive_checks(&mut self) {
-        for (folder, exists) in self.checks.try_iter() {
-            if self.workspaces.contains(&folder) {
-                self.exists.insert(folder, exists);
+        for (folder, exists, number) in self.checks.try_iter() {
+            let newest = self.exists.get(&folder).is_none_or(|last| number > last.1);
+            if newest && self.workspaces.contains(&folder) {
+                self.exists.insert(folder, (exists, number));
             }
         }
     }
@@ -326,7 +337,7 @@ impl Launcher {
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         for (index, folder) in self.workspaces.clone().into_iter().enumerate() {
-                            let missing = self.exists.get(&folder) == Some(&false);
+                            let missing = self.exists.get(&folder).is_some_and(|check| !check.0);
                             match workspace_row(ui, &folder, missing) {
                                 Some(RowAction::Open) => self.open(folder),
                                 Some(RowAction::Remove) => remove = Some(index),
@@ -1135,17 +1146,43 @@ mod tests {
             std::thread::yield_now();
             launcher.receive_checks();
         }
-        assert!(launcher.exists[&there]);
-        assert!(!launcher.exists[&gone]);
+        assert!(launcher.exists[&there].0);
+        assert!(!launcher.exists[&gone].0);
         let output = settle(&ctx, &mut launcher, window, Vec::new());
         assert!(painted(&output, "(missing)").is_some());
 
         // A late answer about a folder that left the list is dropped.
         launcher.workspaces = vec![there];
         launcher.exists.remove(&gone);
-        launcher.check_sender.send((gone.clone(), false)).unwrap();
+        launcher
+            .check_sender
+            .send((gone.clone(), false, 1))
+            .unwrap();
         launcher.receive_checks();
         assert!(!launcher.exists.contains_key(&gone));
+    }
+
+    #[test]
+    fn a_late_older_folder_check_does_not_replace_a_newer_one() {
+        let (_, mut launcher, _) = start_page(960.0, 680.0, 1);
+        let folder = launcher.workspaces[0].clone();
+        for check in [(true, 2), (false, 1)] {
+            let result = (folder.clone(), check.0, check.1);
+            launcher.check_sender.send(result).unwrap();
+            launcher.receive_checks();
+        }
+        assert_eq!(launcher.exists[&folder], (true, 2));
+
+        // A folder that was just opened also beats a check that was already running.
+        // Not through `open`: that saves to the real workspace list.
+        launcher.exists.clear();
+        launcher.check_folders();
+        let running = launcher.check_count;
+        launcher.found(folder.clone());
+        let result = (folder.clone(), false, running);
+        launcher.check_sender.send(result).unwrap();
+        launcher.receive_checks();
+        assert!(launcher.exists[&folder].0);
     }
 
     #[test]
