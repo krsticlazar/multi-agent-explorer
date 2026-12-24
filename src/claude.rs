@@ -104,10 +104,11 @@ pub struct ClaudeFile {
     cwd: Option<String>,
     git_branch: Option<String>,
     model: Option<String>,
+    effort: Option<String>,
     first_timestamp: Option<SystemTime>,
     last_timestamp: Option<SystemTime>,
     tokens: Tokens,
-    counted_messages: HashMap<String, [Option<u64>; 4]>,
+    counted_messages: HashMap<String, [Option<u64>; 5]>,
     turn_state: TurnState,
     handed_back: bool,
     custom_title: Option<String>,
@@ -156,8 +157,12 @@ impl ClaudeFile {
         let message = &row["message"];
         match row["type"].as_str() {
             Some("assistant") => {
-                if let Some(model) = string(&message["model"]) {
+                // API error rows carry a placeholder instead of a model.
+                if let Some(model) = string(&message["model"]).filter(|m| m != "<synthetic>") {
                     self.model = Some(model);
+                }
+                if let Some(effort) = string(&row["effort"]) {
+                    self.effort = Some(effort);
                 }
                 self.add_usage(message);
                 // A subagent ends by calling SubagentHandback; its tool result is the last row.
@@ -229,7 +234,9 @@ impl ClaudeFile {
         let read = usage["cache_read_input_tokens"].as_u64();
         let creation = usage["cache_creation_input_tokens"].as_u64();
         let output = usage["output_tokens"].as_u64();
-        let counts = [input, read, creation, output];
+        // Thinking is already part of output, so it only feeds the reasoning total.
+        let thinking = usage["output_tokens_details"]["thinking_tokens"].as_u64();
+        let counts = [input, read, creation, output, thinking];
         if counts.iter().all(Option::is_none) {
             return;
         }
@@ -237,12 +244,14 @@ impl ClaudeFile {
         for (i, value) in counts.into_iter().enumerate() {
             if let Some(value) = value {
                 let old = previous[i].replace(value).unwrap_or(0);
-                if i == 3 {
-                    adjust(&mut self.tokens.output, old, value);
-                } else {
-                    adjust(&mut self.tokens.input, old, value);
-                    if i != 0 {
-                        adjust(&mut self.tokens.cached_input, old, value);
+                match i {
+                    3 => adjust(&mut self.tokens.output, old, value),
+                    4 => adjust(&mut self.tokens.reasoning, old, value),
+                    _ => {
+                        adjust(&mut self.tokens.input, old, value);
+                        if i != 0 {
+                            adjust(&mut self.tokens.cached_input, old, value);
+                        }
                     }
                 }
             }
@@ -296,7 +305,7 @@ impl ClaudeFile {
                 .cloned(),
             role: self.agent_type.clone(),
             model: self.model.clone(),
-            effort: None,
+            effort: self.effort.clone(),
             cwd: self.cwd.clone(),
             git_branch: self.git_branch.clone(),
             parent_id: self.parent_id.clone(),
@@ -391,6 +400,13 @@ mod tests {
         assert_eq!(file.tokens.output, Some(9));
         assert_eq!(file.tokens.input, Some(5));
         assert_eq!(file.tokens.cached_input, Some(1));
+        assert_eq!(file.tokens.reasoning, None);
+        for _ in 0..2 {
+            let row = r#"{"id":"a","usage":{"output_tokens":4,"output_tokens_details":{"thinking_tokens":3}}}"#;
+            file.add_usage(&serde_json::from_str(row).unwrap());
+        }
+        assert_eq!(file.tokens.reasoning, Some(3));
+        assert_eq!(file.tokens.output, Some(9));
     }
 
     #[test]
@@ -580,9 +596,14 @@ mod tests {
     fn api_error_fails_the_turn_until_the_next_prompt() {
         for (error, rate_limited) in [("rate_limit", true), ("server_error", false)] {
             let mut file = ClaudeFile::new(Path::new("main.jsonl"));
+            file.feed(r#"{"sessionId":"main","type":"assistant","message":{"model":"real"}}"#);
+            assert_eq!(file.session().unwrap().effort, None);
+            file.feed(r#"{"type":"assistant","effort":"high","message":{"model":"real"}}"#);
             file.feed(&format!(
-                r#"{{"sessionId":"main","type":"assistant","isApiErrorMessage":true,"error":"{error}","message":{{"stop_reason":"stop_sequence"}}}}"#
+                r#"{{"sessionId":"main","type":"assistant","isApiErrorMessage":true,"error":"{error}","message":{{"model":"<synthetic>","stop_reason":"stop_sequence"}}}}"#
             ));
+            assert_eq!(file.session().unwrap().model.as_deref(), Some("real"));
+            assert_eq!(file.session().unwrap().effort.as_deref(), Some("high"));
             let failed = TurnState::Failed { rate_limited };
             assert_eq!(file.session().unwrap().turn_state, failed);
             file.feed(r#"{"type":"system","subtype":"turn_duration"}"#);
