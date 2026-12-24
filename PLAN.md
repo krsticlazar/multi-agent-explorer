@@ -201,13 +201,13 @@ Done on `launcher-scroll-0.1.7` (2026-12-22, tested by the owner; not merged or 
 
 Done on `launcher-scroll-0.1.7` (2026-12-24, fixes and small features; not merged or released)
 - A lasting read error no longer freezes the rows. After 10 seconds without a complete scan MAX shows what it could read, with the `Incomplete scan` line (`c93dff5`).
-- Self-update: a start keeps `<exe>.update-old` until a window exists, so a new version that cannot open its window no longer costs the last working exe (`d49754f`). A test covers the rollback of an unconfirmed update (`278b325`).
+- Self-update: a start confirms itself and removes `<exe>.update-old` only after its first painted frame, so a new version that crashes before that no longer costs the last working exe (`d49754f`, `41036d7`). A test covers the rollback of an unconfirmed update (`278b325`).
 - A Claude turn that ends in an API error reads Failed, or Rate Limited for a usage limit, until the next prompt (`1ed3003`).
 - Waiting is in use: a live Claude process whose own record says `waiting` (`2de0ddf`). `busy` is not mapped to Running.
-- Non-interactive Codex subcommands, confirmed in `codex --help`, no longer count as open terminals (`57e9e82`).
+- Non-interactive Codex subcommands, confirmed in `codex --help`, no longer count as open terminals (`57e9e82`); `codex e` is read like `codex exec` (`29dd426`).
 - A finished child session reads Completed while its lead is alive; its report still wins, and top-level sessions keep Idle (`9b77fa6`, one commit, can be reverted alone).
 - "N need attention" in the header filters the list; collapsed parents show the same count (`6d58f30`, `88a4d55`, design text `c9ff9dc`). It covers Waiting, Question, Blocked, Partial, Rate Limited, Failed and Interrupted with activity in the last 24 hours; `needs_attention` in `src/ui/explorer.rs` holds both rules.
-- Start page: a long error wraps, a very low window scrolls as a whole, File > Open recent scrolls, and folders are checked in the background, because an unreachable network path blocked the window for 21 seconds (`8f7ee29`, `edd77d8`, `31204d3`, `bb52fdd`).
+- Start page: a long error wraps, a very low window scrolls as a whole, File > Open recent scrolls, and folders are checked in the background, because an unreachable network path blocked the window for 21 seconds (`8f7ee29`, `edd77d8`, `31204d3`, `bb52fdd`, `b9ca01a`).
 
 Open after v0.1.6
 - Tested live with ten parallel labeled runs (all nested, each status matched the end time Codex recorded) and earlier with a run that had its own subagent. Not tested yet: a full Orchestrator run in a real project.
