@@ -185,7 +185,9 @@ Animations never delay an action: clicks act on the frame they arrive.
 - The header sits on the backdrop: the project name (Title), its full path
   (Monospace, tertiary). There is no clock and no "live" sign: the header
   speaks only when the data cannot be trusted, with `Refresh error` or `Stale`
-  on the right and `Incomplete scan` with the source under the path.
+  on the right and `Incomplete scan` with the source under the path. An
+  incomplete scan keeps the last full view for 10 seconds, then shows what
+  could be read.
 - Below it the tabs (segmented control, sliding indicator) and the count
   strip: total sessions plus Running, Idle and Completed with lamps. When any
   session needs attention, a small button with an amber lamp follows:

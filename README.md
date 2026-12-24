@@ -88,7 +88,7 @@ Automatic updates work on Windows from v0.1.4. Replace v0.1.3 and older by hand 
 5. If the new version does not confirm its start within 30 seconds, MAX stops it and restores the old exe. Otherwise the new version deletes the old file.
 6. From v0.1.6, a file that still has its download name, such as `max-0.1.5-windows-x86_64.exe`, gets the name of the new version. A shortcut or taskbar pin to the old name then stops working. To avoid that, give the file your own name, such as `MAX.exe`: MAX never changes it.
 
-Windows cannot swap a running exe in one step, so step 4 is two renames. A power cut exactly between them can leave the exe under its `.update-old` name.
+Windows cannot swap a running exe in one step, so step 4 is two renames. A power cut exactly between them can leave the exe under its `.update-old` name. MAX deletes that file only after a new version has opened its window, so if an update ever leaves you with a MAX that does not start, rename `<exe name>.update-old` back to `<exe name>`.
 
 There is no administrator prompt, service, scheduled task or helper program. The public key is `RELEASE_PUBLIC_KEY` in `src/update/mod.rs`; [docs/RELEASING.md](docs/RELEASING.md) describes how releases are signed.
 
