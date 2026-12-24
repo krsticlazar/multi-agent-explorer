@@ -142,10 +142,11 @@ impl Tail {
             return None;
         }
         self.modified = metadata.modified().ok();
+        // Retried until it is read: the sidecar can appear after the transcript's last row.
+        if let Transcript::Claude(file) = &mut self.transcript {
+            file.read_meta(home, path, &self.read);
+        }
         if metadata.len() > self.offset && self.polled != self.continuity.stamp {
-            if let Transcript::Claude(file) = &mut self.transcript {
-                file.read_meta(home, path, &self.read);
-            }
             self.read.check(tail_lines(path, &mut self.offset, |line| {
                 let cwd = match &mut self.transcript {
                     Transcript::Claude(file) => {
@@ -638,17 +639,22 @@ fn inherit_parent_process_state(sessions: &mut HashMap<String, Session>) {
     }
 }
 
-/// Moves each subagent from its lead to the listed agent that started it, never closing a cycle.
+/// Moves each subagent from its lead to the listed agent of the same lead that started it, never
+/// closing a cycle.
 fn nest_agents(
     sessions: &mut HashMap<String, Session>,
     parent_agents: BTreeSet<(String, Option<String>, String)>,
 ) {
+    let leads: HashMap<_, _> = sessions
+        .iter()
+        .map(|(id, session)| (id.clone(), session.parent_id.clone()))
+        .collect();
     for (id, lead, agent) in parent_agents {
         let cycle = std::iter::successors(Some(&agent), |at| sessions.get(*at)?.parent_id.as_ref())
             .take(sessions.len() + 1)
             .any(|at| *at == id);
         if !cycle
-            && sessions.contains_key(&agent)
+            && leads.get(&agent) == Some(&lead)
             && let Some(session) = sessions.get_mut(&id)
             && session.parent_id == lead
         {
@@ -1663,9 +1669,17 @@ mod tests {
         scanner.codex_home = None;
         scanner.roots = HashSet::from([root.clone()]);
         let now = Instant::now();
-        let first = scanner.snapshot(&processes, now);
-        // The second pass rebuilds the file map, whose iteration order must not matter.
-        let second = scanner.snapshot(&processes, now + Duration::from_secs(10));
+        // A half-written sidecar is read again, although its transcript no longer grows.
+        let sidecar = subagents.join("agent-finished.meta.json");
+        let whole = fs::read(&sidecar).unwrap();
+        fs::write(&sidecar, "{").unwrap();
+        let early = scanner.snapshot(&processes, now);
+        let finished = early.iter().find(|s| s.id == "finished").unwrap();
+        assert_eq!(finished.parent_id.as_deref(), Some("main"));
+        fs::write(&sidecar, whole).unwrap();
+        let first = scanner.snapshot(&processes, now + Duration::from_secs(5));
+        // The next pass rebuilds the file map, whose iteration order must not matter.
+        let second = scanner.snapshot(&processes, now + Duration::from_secs(20));
         fs::remove_dir_all(&root).unwrap();
         for sessions in [first, second] {
             assert_eq!(sessions.len(), agents.len() + 1);
@@ -1676,6 +1690,30 @@ mod tests {
             assert_eq!(display_status(find("finished")), Status::Completed);
             assert_eq!(display_status(find("working")), Status::Running);
         }
+    }
+
+    #[test]
+    fn a_subagent_does_not_follow_its_parent_agent_to_another_lead() {
+        let session = |id: &str, lead: Option<&str>| {
+            let row = format!(r#"{{"sessionId":"{id}","agentId":"{id}"}}"#);
+            let mut file = ClaudeFile::new(Path::new("main.jsonl"));
+            file.feed(&row);
+            let session = Session {
+                parent_id: lead.map(Into::into),
+                ..file.session().unwrap()
+            };
+            (id.to_owned(), session)
+        };
+        // The continued session "new" repeats "mid", but the listed copy belongs to "old".
+        let mut sessions = HashMap::from([
+            session("old", None),
+            session("new", None),
+            session("mid", Some("old")),
+            session("kid", Some("new")),
+        ]);
+        let moves = BTreeSet::from([("kid".into(), Some("new".into()), "mid".into())]);
+        nest_agents(&mut sessions, moves);
+        assert_eq!(sessions["kid"].parent_id.as_deref(), Some("new"));
     }
 
     #[test]
