@@ -112,8 +112,8 @@ labels.
 
 ### Icons
 
-Lucide (ISC license), bundled as an icon font subset in `assets/fonts/` (only
-the glyphs `icons.rs` names; see `assets/fonts/README.md`). It has its own
+Lucide (ISC license), bundled as an icon font subset in `assets/fonts/` (its
+`README.md` lists the glyphs; `icons.rs` names those in use). It has its own
 font family, because Inter already uses some of the same codepoints: an icon is
 a `&str` constant from `src/ui/icons.rs` drawn with `fonts::icon(size)`. Icons are 14 pt in controls and rows,
 16 pt in headers. Icons always sit next to text or carry a tooltip and an
