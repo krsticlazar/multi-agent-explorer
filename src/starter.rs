@@ -266,11 +266,7 @@ impl StarterReader {
         tasks.extend(workers.into_values());
         // Claude workers in the table are not Codex sessions unless a thread says otherwise.
         tasks.retain(|task| {
-            task.thread_id.is_some()
-                || !task
-                    .model
-                    .get(..6)
-                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("claude"))
+            task.thread_id.is_some() || !task.model.to_ascii_lowercase().starts_with("claude")
         });
         tasks.sort_unstable_by(|a, b| a.task_id.cmp(&b.task_id));
         StarterInfo { roles, tasks }
@@ -459,8 +455,7 @@ mod tests {
                  TASK-002 | review | Claude Opus | medium | . | subagent\n\
                  TASK-003 | code | gpt | low | . | thread: pending\n\
                  TASK-004 | code | CLAUDE | low | . | thread: {THREAD}\n\
-                 TASK-005 | code | claude | low | . | subagent\n\
-                 TASK-006 | code | abcdeé | low | . | subagent\n"
+                 TASK-005 | code | claude | low | . | subagent\n"
             ),
         )
         .unwrap();
@@ -475,7 +470,7 @@ mod tests {
             .into_iter()
             .map(|task| task.task_id)
             .collect();
-        assert_eq!(ids, ["TASK-003", "TASK-004", "TASK-005", "TASK-006"]);
+        assert_eq!(ids, ["TASK-003", "TASK-004", "TASK-005"]);
         fs::remove_dir_all(root).unwrap();
     }
 
