@@ -191,12 +191,14 @@ impl ClaudeFile {
             }
             // Compaction summaries and local slash commands are bookkeeping, even though they use user rows.
             Some("user")
-                if !self.handed_back
+                if (!self.handed_back || message["content"].is_string())
                     && row["isCompactSummary"].as_bool() != Some(true)
                     && !message["content"].as_str().is_some_and(|text| {
                         text.starts_with("<command-name>") || text.starts_with("<local-command-")
                     }) =>
             {
+                // A new prompt ends the hand-back, so an interruption right after it counts.
+                self.handed_back = false;
                 let interrupted = is_interruption(&message["content"])
                     || content_blocks(message).any(|block| {
                         block["type"].as_str() == Some("text") && is_interruption(&block["text"])
@@ -592,6 +594,11 @@ mod tests {
         assert_eq!(file.session().unwrap().turn_state, TurnState::Done);
         // The lead continues the same subagent.
         file.feed(r#"{"type":"user","message":{"content":"synthetic prompt"}}"#);
+        assert_eq!(file.session().unwrap().turn_state, TurnState::InProgress);
+        file.feed(r#"{"type":"user","message":{"content":[{"type":"tool_result"}]}}"#);
+        assert_eq!(file.session().unwrap().turn_state, TurnState::InProgress);
+        file.feed(r#"{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#);
+        assert_eq!(file.session().unwrap().turn_state, TurnState::Interrupted);
         file.feed(r#"{"type":"assistant","message":{"stop_reason":"tool_use"}}"#);
         assert_eq!(file.session().unwrap().turn_state, TurnState::InProgress);
         file.feed(r#"{"type":"assistant","isApiErrorMessage":true,"message":{}}"#);
