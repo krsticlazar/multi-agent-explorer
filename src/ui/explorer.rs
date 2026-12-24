@@ -3,7 +3,7 @@ use std::{
     cmp::Reverse,
     collections::{BTreeSet, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
 
@@ -906,15 +906,20 @@ fn show_details(
 }
 
 pub(super) fn open_url(url: &str) {
-    let program = if cfg!(windows) {
-        "explorer.exe"
-    } else if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
     // shortcut: launch errors are ignored; show them in the UI if users report silent failures
-    let _ = std::process::Command::new(program).arg(url).spawn();
+    let _ = std::process::Command::new(opener()).arg(url).spawn();
+}
+
+/// A full path on Windows: by bare name it looks next to max.exe first (`proc.rs` does it for git).
+fn opener() -> PathBuf {
+    if cfg!(windows) {
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        Path::new(&root).join("explorer.exe")
+    } else if cfg!(target_os = "macos") {
+        "open".into()
+    } else {
+        "xdg-open".into()
+    }
 }
 
 fn mono(ui: &mut egui::Ui, text: &str) {
@@ -1024,6 +1029,13 @@ fn formatted_duration(start: Option<SystemTime>, last_activity: Option<SystemTim
 mod tests {
     use super::*;
     use std::time::{Duration, UNIX_EPOCH};
+
+    #[cfg(windows)]
+    #[test]
+    fn links_open_with_the_system_explorer_by_full_path() {
+        let program = opener();
+        assert!(program.is_absolute() && program.is_file(), "{program:?}");
+    }
 
     fn session() -> Session {
         Session {
