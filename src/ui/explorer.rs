@@ -868,8 +868,6 @@ fn show_details(
         };
         if ui.link(display_name(parent)).clicked() {
             *selected = Some((parent.provider, parent.row_key().to_owned()));
-            // The list is already drawn; show the new selection in the next frame.
-            ui.ctx().request_repaint();
         }
     });
     field(ui, "Git branch / worktree", session.git_branch.as_deref());
