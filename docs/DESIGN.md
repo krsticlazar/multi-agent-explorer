@@ -228,7 +228,7 @@ tree built from visible rows, selection kept by provider and ID.
   hidden session is Running it also shows a static Running lamp and
   "1 running" in the Running color. If any needs attention it shows an amber
   lamp and "N need attention" too, or only the number with the words as a
-  tooltip when the name would get less than 200 pt.
+  tooltip when the words would cut the provider, role, model and time line.
 - All groups start collapsed, so the list shows only top-level sessions. A
   secondary button right of the search field reads `Expand all` (chevron-down
   icon) or `Collapse all` (chevron-right icon), depending on whether any group

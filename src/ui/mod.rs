@@ -36,7 +36,8 @@ const REFRESH: Duration = Duration::from_secs(5);
 /// "Claude Code · claude-sonnet-5-5 · 2026-12-15 16:09:15", an 8 pt gap and a 287.3 pt right
 /// cluster (12 edge, 97.8 "Rate Limited" pill, 16, 74.3 "99 subagents", 16, 49.3 "1 running",
 /// 12, 10 lamp). The frames add 56 pt (16 + 6 panel margins, 2 x 17 glass margin and stroke).
-/// "N need attention" is not in that sum: it shrinks to lamp and number when the row is full.
+/// "N need attention" is not in that sum: it shows only where the line above stays whole, else
+/// as lamp and number, which can still clip that line when every other value is at its widest.
 const LIST_WIDTH: f32 = 676.0;
 /// The list gives way to the details pane below this panel width, down to `LIST_MIN_WIDTH`.
 const DETAILS_MIN_WIDTH: f32 = 280.0;

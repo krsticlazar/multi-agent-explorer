@@ -19,8 +19,6 @@ use super::{ScanError, fonts, icons, motion, theme, tree, widgets};
 
 const NA: &str = "n/a";
 type Selection = (Provider, String);
-/// A collapsed row keeps the attention words only while this much is left for its name.
-const NAME_ROOM: f32 = 200.0;
 
 /// Whether the session waits for the user: a status that needs a look, active in the last 24 hours.
 pub(super) fn needs_attention(session: &Session, now: SystemTime) -> bool {
@@ -543,6 +541,14 @@ fn session_row(
             .layout(Layout::right_to_left(Align::Center)),
     );
     widgets::status_pill(&mut right, status);
+    let metadata = [
+        provider_name(session.provider),
+        &row_metadata(session, name, today, utc_offset),
+    ]
+    .into_iter()
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>()
+    .join(" · ");
     // The bare attention number and its full words, when the row is too narrow for them.
     let mut short = None;
     if has_group && !row.expanded {
@@ -565,18 +571,27 @@ fn session_row(
             let color = theme::status_color(Status::Waiting);
             let words = attention_words(row.attention);
             let font = egui::FontId::proportional(theme::SMALL);
-            let width = right
-                .painter()
-                .layout_no_wrap(words.clone(), font, color)
-                .size()
-                .x;
-            right.add_space(theme::S2);
-            // Lamp, its gap and the gaps on both sides of the words.
-            let room = right.min_rect().left() - text_left - width - 14.0 - 2.0 * theme::S2;
-            let full = room >= NAME_ROOM;
+            let width = |text: &str| {
+                let text = text.to_owned();
+                let galley = right.painter().layout_no_wrap(text, font.clone(), color);
+                galley.size().x
+            };
+            let (words_width, metadata_width) = (width(&words), width(&metadata));
+            // What stays for the text column beside the words, their gaps and the 10 pt lamp.
+            let room = right.available_rect_before_wrap().right()
+                - theme::S2
+                - words_width
+                - right.spacing().item_spacing.x
+                - 14.0
+                - theme::S2
+                - text_left;
+            let full = room >= metadata_width;
             let shown = if full {
+                right.add_space(theme::S2);
                 words.clone()
             } else {
+                // Tighter than the other counts, so the metadata line keeps these points.
+                right.spacing_mut().item_spacing.x = 0.0;
                 row.attention.to_string()
             };
             let text = right.add(small(shown, color));
@@ -606,14 +621,6 @@ fn session_row(
         RichText::new(name).size(theme::BODY)
     };
     text.add(Label::new(name_text.color(theme::TEXT_PRIMARY)).truncate());
-    let metadata = [
-        provider_name(session.provider),
-        &row_metadata(session, name, today, utc_offset),
-    ]
-    .into_iter()
-    .filter(|part| !part.is_empty())
-    .collect::<Vec<_>>()
-    .join(" · ");
     text.add(
         Label::new(
             RichText::new(metadata)
@@ -1126,7 +1133,7 @@ mod tests {
     }
 
     #[test]
-    fn collapsed_row_shows_attention_words_only_with_room_for_the_name() {
+    fn collapsed_row_shows_attention_words_only_with_room_for_its_metadata() {
         let sessions = [
             failed("p", 60),
             Session {
@@ -1190,6 +1197,83 @@ mod tests {
                 ]);
                 assert!(selected.is_some());
             }
+        }
+    }
+
+    #[test]
+    fn default_list_width_keeps_the_metadata_line_whole_beside_attention() {
+        use crate::model::{ProcState, TurnState};
+        // The list panel minus the frames listed at `LIST_WIDTH`.
+        let width = super::super::LIST_WIDTH - 56.0;
+        for (running, model, words) in [(2, "claude-sonnet-5-6", false), (0, "sonnet", true)] {
+            let parent = Session {
+                provider: Provider::Claude,
+                model: Some(model.into()),
+                role: None,
+                proc_state: ProcState::Alive,
+                turn_state: TurnState::InProgress,
+                task_state: None,
+                // Old enough for the longest line, with the date.
+                last_activity: Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
+                ..failed("p", 0)
+            };
+            let child = |i: usize| Session {
+                provider: Provider::Claude,
+                parent_id: Some("p".into()),
+                proc_state: if i < running {
+                    ProcState::Alive
+                } else {
+                    ProcState::Unknown
+                },
+                turn_state: if i < running {
+                    TurnState::InProgress
+                } else {
+                    TurnState::Unknown
+                },
+                task_state: (i >= 4).then_some(crate::model::TaskState::Failed),
+                ..failed(&i.to_string(), 60)
+            };
+            let sessions: Vec<_> = std::iter::once(parent).chain((0..6).map(child)).collect();
+            let ctx = egui::Context::default();
+            fonts::install(&ctx);
+            theme::apply(&ctx);
+            let mut list = List::default();
+            let mut selected = None;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 600.0),
+                )),
+                ..Default::default()
+            };
+            let mut shapes = Vec::new();
+            for _ in 0..2 {
+                let mut out = ctx.run_ui(input.clone(), |ui| {
+                    session_list(
+                        ui,
+                        &sessions,
+                        Path::new("example"),
+                        Ok(true),
+                        &mut selected,
+                        &mut list,
+                    );
+                });
+                out.textures_delta.clear();
+                shapes = out.shapes;
+            }
+            let texts: Vec<_> = shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some((text.galley.text(), text.galley.elided)),
+                    _ => None,
+                })
+                .collect();
+            let line = texts
+                .iter()
+                .find(|(text, _)| text.starts_with("Claude Code · "));
+            assert!(matches!(line, Some((_, false))), "{running}: {texts:?}");
+            let shown = texts.iter().any(|(text, _)| *text == "2 need attention");
+            assert_eq!(shown, words, "{running}: {texts:?}");
         }
     }
 
