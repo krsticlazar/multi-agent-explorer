@@ -199,12 +199,29 @@ Done in v0.1.6 (branch `nested-0.1.6`, 2026-12-22)
 Done on `launcher-scroll-0.1.7` (2026-12-22, tested by the owner; not merged or released, because the owner wants to add something else to 0.1.7 first)
 - On the start page only the workspace rows scroll. The title, the buttons and the list path stay in the window, and the scroll bar shows without hovering. Before, the whole page scrolled without a visible bar, so a long list hid **Open folder...** and **Add folder...**. Tab brings a hidden row into view.
 
+Done on `launcher-scroll-0.1.7` (2026-12-24, fixes and small features; not merged or released)
+- A lasting read error no longer freezes the rows. After 10 seconds without a complete scan MAX shows what it could read, with the `Incomplete scan` line (`c93dff5`).
+- Self-update: a start keeps `<exe>.update-old` until a window exists, so a new version that cannot open its window no longer costs the last working exe (`d49754f`). A test covers the rollback of an unconfirmed update (`278b325`).
+- A Claude turn that ends in an API error reads Failed, or Rate Limited for a usage limit, until the next prompt (`1ed3003`).
+- Waiting is in use: a live Claude process whose own record says `waiting` (`2de0ddf`). `busy` is not mapped to Running.
+- Non-interactive Codex subcommands, confirmed in `codex --help`, no longer count as open terminals (`57e9e82`).
+- A finished child session reads Completed while its lead is alive; its report still wins, and top-level sessions keep Idle (`9b77fa6`, one commit, can be reverted alone).
+- "N need attention" in the header filters the list; collapsed parents show the same count (`6d58f30`, `88a4d55`, design text `c9ff9dc`). It covers Waiting, Question, Blocked, Partial, Rate Limited, Failed and Interrupted with activity in the last 24 hours; `needs_attention` in `src/ui/explorer.rs` holds both rules.
+- Start page: a long error wraps, a very low window scrolls as a whole, File > Open recent scrolls, and folders are checked in the background, because an unreachable network path blocked the window for 21 seconds (`8f7ee29`, `edd77d8`, `31204d3`, `bb52fdd`).
+
 Open after v0.1.6
 - Tested live with ten parallel labeled runs (all nested, each status matched the end time Codex recorded) and earlier with a run that had its own subagent. Not tested yet: a full Orchestrator run in a real project.
 - The bootstrap templates in multi-agent-project-starter do not add the label yet. That repository's own agents do it from a local brief; MAX does not depend on it.
 - How Codex Desktop lists a labeled run is not checked.
 - The update from the published 0.1.5 to 0.1.6: the 0.1.5 updater code found, downloaded and verified the live release, and debug builds passed the swap and the rename. The click-through in the published exe was not completed.
-- File > Open recent is not checked with a long workspace list.
+
+Open after the 0.1.7 work
+- Pin the third-party GitHub Actions in `.github/workflows/release.yml` to commit IDs before Actions is used again.
+- Ideas for 0.1.8: a "quiet N min" marker on sessions, and the attention count in the window title.
+- Windows screen readers see no controls: eframe is built without its `accesskit` feature.
+- Claude writes API error rows with the model `<synthetic>`, and MAX shows that name until the next normal reply.
+- Opening a folder still checks it on the UI thread, so a click on an unreachable network path can block the window.
+- A `(missing)` folder that comes back is noticed when the list changes, a workspace is closed or MAX restarts. File > Open recent opens it at once.
 
 Accepted limitations
 - A labeled run is listed only if its working folder is inside the open project, like every other session.
