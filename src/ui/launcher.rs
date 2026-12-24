@@ -517,6 +517,19 @@ impl eframe::App for Launcher {
             ctx.content_rect(),
             self.glass,
         );
+        // A held key repeats: without this it restarts the scanner, or starts MAX, over and over.
+        ui.input_mut(|input| {
+            input.events.retain(|event| {
+                !matches!(
+                    event,
+                    egui::Event::Key {
+                        key: egui::Key::F5 | egui::Key::N,
+                        repeat: true,
+                        ..
+                    }
+                )
+            })
+        });
         if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::F5)) {
             self.refresh();
         }
@@ -1208,6 +1221,32 @@ mod tests {
         assert!(sent(&mut launcher).is_some());
         refreshes.send(interrupted(0)).unwrap();
         assert_eq!(sent(&mut launcher).unwrap(), plain, "nobody waits");
+    }
+
+    #[test]
+    fn a_held_f5_restarts_the_scanner_once() {
+        let (ctx, mut launcher, window) = start_page(960.0, 680.0, 0);
+        // A missing folder, so that no scan reads real session files.
+        let missing = env::temp_dir().join(format!("max-held-f5-{}", std::process::id()));
+        launcher.open = Some(App::new(&ctx, missing));
+        let mut app_frame = eframe::Frame::_new_kittest();
+        let mut restarts = 0;
+        for _ in 0..20 {
+            // A mark that only a new `App` loses.
+            launcher.open.as_mut().unwrap().partial = vec!["mark"];
+            let input = egui::RawInput {
+                screen_rect: Some(window),
+                // Pressed and never released: egui marks all but the first as a repeat.
+                events: vec![key(egui::Key::F5, egui::Modifiers::NONE)],
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                eframe::App::ui(&mut launcher, ui, &mut app_frame)
+            });
+            output.textures_delta.clear();
+            restarts += usize::from(launcher.open.as_ref().unwrap().partial.is_empty());
+        }
+        assert_eq!(restarts, 1);
     }
 
     #[test]
