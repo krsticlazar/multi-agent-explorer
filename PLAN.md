@@ -59,7 +59,7 @@ Rules:
   - Check: a path-prefix lookalike must not match.
 - **2.6 `scan.rs` (Sol).**
   - Tick every 5 s, tail files incrementally, retry a half-written last line, run discovery every 10 s, send results over a channel.
-- **2.7 Smoke test on KryptStream.**
+- **2.7 Smoke test on a starter project.**
   - Check: all 23 exec threads are found, no session from another project appears, and CPU stays under about 1%.
 - **2.8 Review**, focused on the secrets whitelist and on making no writes.
 
@@ -164,7 +164,7 @@ Self-update (merged 2026-12-21, first released in v0.1.4)
 - `release.yml` now checks the tag against the Cargo.toml version, signs `SHA256SUMS.txt` and publishes the release only after all assets are uploaded. It cannot run while Actions is billing-locked, so releases are made locally.
 
 Done in v0.1.5 (branch `fixes-0.1.5`, merged 2026-12-22)
-- Codex sessions were missing for three reasons, all fixed: Codex now compresses older rollouts to `.jsonl.zst` (674 of 809 files on the owner's PC), MAX looked only at the newest 14 days, and a forked thread took the ID of its source because its file repeats that header. CineKros went from 0 to 214 sessions.
+- Codex sessions were missing for three reasons, all fixed: Codex now compresses older rollouts to `.jsonl.zst` (674 of 809 files on the owner's PC), MAX looked only at the newest 14 days, and a forked thread took the ID of its source because its file repeats that header. one project went from 0 to 214 sessions.
 - Compressed files are read once with `zstd` (the pure Rust `ruzstd` took 3x as long) on up to four threads. Conversation rows are recognized by prefix and not parsed.
 - Idle CPU with a project open fell from 4-7% to about 2% of one core: files of other projects are rechecked once a minute, folder listings no longer open every file, and the window repaints after a scan instead of every second.
 - Removed the clock, the Live pill and the Running lamp pulse. `Refresh error` and `Stale` still show.
@@ -277,7 +277,7 @@ Release history
 | 2.2 | TASK-010 | done (8 tests) |
 | 2.3 | TASK-011 | done (7 tests) |
 | 2.4 | TASK-012 | done |
-| 2.5+2.6+2.7 | TASK-013 | done (42 tests; KryptStream 28/28 Completed; tick 440 ms cold, 37-42 ms warm) |
+| 2.5+2.6+2.7 | TASK-013 | done (42 tests; a starter project 28/28 Completed; tick 440 ms cold, 37-42 ms warm) |
 | 2.8 | TASK-014 | review done; fixes in TASK-013 |
 | 2.8 fixes | TASK-013 | done (47 tests) |
 | 3.1+3.4 | TASK-015 | done (UTC time for now) |

@@ -1,6 +1,6 @@
 # MAX: technology proposal and first findings
 
-Status: approved 2026-12-13 and implemented. This is the original proposal, kept for its reasoning; the current state is in PLAN.md ("After v1") and docs/DESIGN.md. The separate Family Tree view it describes was later merged into the Sessions list. It also predates the self-update branch: the proposal's read-only, local-only stance still holds for monitoring, but MAX now makes one startup update request and downloads only after approval (see README.md, "Privacy and network access").
+Status: approved 2026-12-13 and implemented. This is the original proposal, kept for its reasoning; the current state is in PLAN.md ("After v1") and docs/DESIGN.md. The separate Family Tree view it describes was later merged into the Sessions list. It also predates the self-update branch: the proposal's read-only, local-only stance still holds for monitoring, but MAX now makes one startup update request and downloads only after approval (see README.md, "Privacy").
 
 Evidence comes from two read-only research tasks run on this machine (Windows 11, Claude Code 2.1.346, codex-cli 0.175.0). Their full reports are in `.runtime/tasks/TASK-001/report.md` (session stores) and `.runtime/tasks/TASK-002/report.md` (deep links, tech facts). **Observed** means we saw it on this machine. **Inferred** means it comes from docs or reasoning and still needs a test.
 
@@ -49,9 +49,9 @@ Match on the **recorded working directory**, never on folder names.
 - **Claude subagents** live in `<project>/<parentSessionId>/subagents/agent-<agentId>.jsonl`. The parent edge comes from the folder, which gives a reliable family-tree link for free. (Observed)
 - **Claude live processes** each have a file in `~/.claude/sessions/<pid>.json` holding `pid`, `procStart`, `sessionId`, `cwd`, `status`, `kind`, `entrypoint` and `name`. Matching `pid` plus `procStart` against the OS process creation time guards against PID reuse. (Observed: the times matched exactly.) Sessions from Claude Desktop appear here too (`entrypoint: claude-desktop`).
 - **Codex sessions** are rollout files in `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` (honor `CODEX_HOME`). Their first line, `session_meta`, has `id`, `cwd`, `originator`/`source` (which separate exec, CLI, Desktop and subagent), `parent_thread_id` and `agent_role`. Model and effort are in `turn_context`. (Observed)
-- **Codex SQLite catalog:** `~/.codex/state_5.sqlite` has a `threads` table (`cwd`, `model`, `reasoning_effort`, `tokens_used`, `archived`, a spawn-edges table) and covers more threads than the rollout files on disk: 659 catalog rows against 104 rollout files. All 23 KryptStream exec threads had rollouts, so a rollouts-only MVP covers the starter case and needs no `rusqlite`. (Observed)
+- **Codex SQLite catalog:** `~/.codex/state_5.sqlite` has a `threads` table (`cwd`, `model`, `reasoning_effort`, `tokens_used`, `archived`, a spawn-edges table) and covers more threads than the rollout files on disk: 659 catalog rows against 104 rollout files. All 23 exec threads of a starter project had rollouts, so a rollouts-only MVP covers the starter case and needs no `rusqlite`. (Observed)
 - **Starter records:** `.runtime/sessions.json` gives role names for Claude session IDs, and `workers.md` plus `tasks/TASK-NNN/events.jsonl` (first line = `thread_id`) give each Codex worker its task and role. `workers.md` can say `thread: pending`, and its workdir column mixes relative paths with free text such as "workspace root". So the `events.jsonl` first line wins over `workers.md`. (Observed)
-- **Worktrees:** we add the roots from `git worktree list --porcelain` to the set of matched paths. Removed worktrees can be matched at lower confidence through `codex/task-*` branch names. (Observed in `razvij-se`)
+- **Worktrees:** we add the roots from `git worktree list --porcelain` to the set of matched paths. Removed worktrees can be matched at lower confidence through `codex/task-*` branch names. (Observed in another project)
 - **Starting the scan** means listing the Codex date folders and the Claude project folders, then reading only first lines. The Codex date folders are listed newest first, back to a cutoff. We cache each file's result by path and modification time.
 
 ### Q7. How do we tell active, idle, finished and interrupted sessions apart?
@@ -95,7 +95,7 @@ Codex has no signal for "Waiting", so only Claude Code sessions show it.
 ### Q12. What token and time data really exists?
 
 - **Claude:** `message.usage` per assistant message has `input_tokens`, `output_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens` (and thinking tokens when present). The same `message.id` repeats in the transcript, so we sum once per message ID. (Observed: 3,876 of 5,687 IDs repeated.)
-- **Codex:** `token_count` events and exec `turn.completed` carry **cumulative** thread totals, verified on two resumed KryptStream tasks. `input_tokens` already **includes** `cached_input_tokens`. MAX keeps the latest snapshot and shows input (with cached as a share), output and reasoning. (Observed)
+- **Codex:** `token_count` events and exec `turn.completed` carry **cumulative** thread totals, verified on two resumed tasks of a starter project. `input_tokens` already **includes** `cached_input_tokens`. MAX keeps the latest snapshot and shows input (with cached as a share), output and reasoning. (Observed)
 - **Time:** we observed all of these:
   - start time from the Claude `startedAt` and `procStart` and the Codex `session_meta.timestamp`;
   - last activity from the file modification time or the last row timestamp;
