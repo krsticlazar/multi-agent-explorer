@@ -165,8 +165,8 @@ impl ClaudeFile {
                     self.effort = Some(effort);
                 }
                 self.add_usage(message);
-                // A subagent ends by calling SubagentHandback; its tool result is the last row.
-                self.handed_back |= content_blocks(message).any(|block| {
+                // The latest assistant row says it: the lead can continue a subagent after its hand-back.
+                self.handed_back = content_blocks(message).any(|block| {
                     block["type"].as_str() == Some("tool_use")
                         && block["name"].as_str() == Some("SubagentHandback")
                 });
@@ -590,6 +590,15 @@ mod tests {
         file.feed(r#"{"sessionId":"p","agentId":"a","type":"assistant","message":{"stop_reason":"tool_use","content":[{"type":"tool_use","name":"SubagentHandback"}]}}"#);
         file.feed(r#"{"type":"user","message":{"content":[{"type":"tool_result"}]}}"#);
         assert_eq!(file.session().unwrap().turn_state, TurnState::Done);
+        // The lead continues the same subagent.
+        file.feed(r#"{"type":"user","message":{"content":"synthetic prompt"}}"#);
+        file.feed(r#"{"type":"assistant","message":{"stop_reason":"tool_use"}}"#);
+        assert_eq!(file.session().unwrap().turn_state, TurnState::InProgress);
+        file.feed(r#"{"type":"assistant","isApiErrorMessage":true,"message":{}}"#);
+        let failed = TurnState::Failed {
+            rate_limited: false,
+        };
+        assert_eq!(file.session().unwrap().turn_state, failed);
     }
 
     #[test]
