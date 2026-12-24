@@ -91,12 +91,17 @@ impl Launcher {
 
     fn open(&mut self, folder: PathBuf) {
         let folder = std::path::absolute(&folder).unwrap_or(folder);
-        if !folder.is_dir() {
-            self.error = Some(format!("Not a folder: {}", folder.display()));
-            return;
+        if self.workspaces.contains(&folder) {
+            // Not touched here: an unreachable network folder blocks for seconds; the scan reports it.
+            self.error = None;
+        } else {
+            if !folder.is_dir() {
+                self.error = Some(format!("Not a folder: {}", folder.display()));
+                return;
+            }
+            self.found(folder.clone());
+            self.remember(folder.clone());
         }
-        self.found(folder.clone());
-        self.remember(folder.clone());
         self.open = Some(App::new(&self.ctx, folder));
     }
 
@@ -1074,10 +1079,29 @@ mod tests {
             .unwrap();
         assert!(window.contains_rect(last) && lines == 1, "{lines} {last:?}");
         send(click(last.center()));
-        // The click opened it (not a folder, so it says so) and closed the menu.
+        // The click opened it and closed the menu.
         let output = send(Vec::new());
         assert!(painted(&output, "Open recent").is_none());
-        assert!(launcher.error.unwrap().ends_with("last"));
+        assert_eq!(launcher.open.unwrap().root, PathBuf::from(long));
+    }
+
+    #[test]
+    fn a_listed_folder_opens_without_being_checked() {
+        let (_, mut launcher, _) = start_page(960.0, 680.0, 0);
+        let gone = |name| env::temp_dir().join(format!("max-{name}-{}", std::process::id()));
+        let (listed, unlisted) = (gone("listed-gone"), gone("unlisted-gone"));
+        launcher.workspaces = vec![listed.clone(), gone("other")];
+        let list = launcher.workspaces.clone();
+
+        launcher.open(unlisted);
+        assert!(launcher.error.as_ref().unwrap().starts_with("Not a folder"));
+        assert!(launcher.open.is_none());
+
+        // A save would reload `workspaces` from the file or leave an error, so neither was touched.
+        launcher.open(listed.clone());
+        assert_eq!(launcher.open.unwrap().root, listed);
+        assert_eq!(launcher.error, None);
+        assert_eq!(launcher.workspaces, list);
     }
 
     #[test]
