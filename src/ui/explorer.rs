@@ -1361,6 +1361,51 @@ mod tests {
     }
 
     #[test]
+    fn the_list_shows_quiet_only_without_a_running_child_or_a_filter() {
+        use crate::model::ProcState;
+        let running = |id: &str, age| Session {
+            proc_state: ProcState::Alive,
+            turn_state: TurnState::InProgress,
+            task_state: None,
+            ..failed(id, age)
+        };
+        let filtered = Filters {
+            status: Some("Running".into()),
+            ..Default::default()
+        };
+        for (child, filters, wanted) in [
+            (TurnState::InProgress, Filters::default(), false),
+            (TurnState::Done, Filters::default(), true),
+            (TurnState::Done, filtered, false),
+        ] {
+            let sessions = [
+                running("lead", 30 * 60 + 5),
+                Session {
+                    parent_id: Some("lead".into()),
+                    turn_state: child,
+                    ..running("child", 60)
+                },
+            ];
+            let ctx = egui::Context::default();
+            fonts::install(&ctx);
+            let mut list = List {
+                filters,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let root = Path::new("example");
+                session_list(ui, &sessions, root, Ok(true), &mut None, &mut list);
+            });
+            out.textures_delta.clear();
+            let quiet = out.shapes.iter().any(|clipped| {
+                matches!(&clipped.shape, egui::Shape::Text(text)
+                    if text.galley.text().ends_with("quiet 30 min"))
+            });
+            assert_eq!(quiet, wanted, "{child:?}");
+        }
+    }
+
+    #[test]
     fn shown_rows_hide_collapsed_descendants() {
         // a(0) b(1) c(2) d(1) e(0) f(1)
         let tree: Vec<_> = [0, 1, 2, 1, 0, 1].into_iter().enumerate().collect();
