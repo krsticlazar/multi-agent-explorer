@@ -475,6 +475,8 @@ mod tests {
         let start = Instant::now();
         let error = apply(&exe, &staging, None, &|_| {}).unwrap_err();
         assert!(start.elapsed() < START_WAIT / 2, "{:?}", start.elapsed());
+        // Started and unconfirmed; an exe that could not be started at all has its own wording.
+        assert!(error.contains("The new version did not start"), "{error}");
         assert!(error.contains("so MAX kept version"), "{error}");
         assert_eq!(fs::read_to_string(&exe).unwrap(), "old");
         assert!(!staging.exists() && !old_path(&exe).exists());
