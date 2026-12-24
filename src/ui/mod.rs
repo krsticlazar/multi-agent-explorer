@@ -374,7 +374,7 @@ impl eframe::App for App {
                 ui.multiply_opacity(fade);
                 widgets::glass(ui, egui::Margin::same(theme::M4), |ui| {
                     ui.set_min_size(ui.available_size());
-                    explorer::session_details(ui, &self.sessions, self.selected.as_ref());
+                    explorer::session_details(ui, &self.sessions, &mut self.selected);
                 });
             });
     }

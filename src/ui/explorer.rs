@@ -744,11 +744,11 @@ fn row_metadata(
 pub(super) fn session_details(
     ui: &mut egui::Ui,
     sessions: &[Session],
-    selected: Option<&Selection>,
+    selected: &mut Option<Selection>,
 ) {
     let Some(session) = sessions
         .iter()
-        .find(|session| is_selected(selected, session))
+        .find(|session| is_selected(selected.as_ref(), session))
     else {
         widgets::empty_state(ui, icons::POINTER, "Select a session to view details", None);
         return;
@@ -790,11 +790,16 @@ pub(super) fn session_details(
                 session.row_key(),
             ))
             .auto_shrink([false, false])
-            .show(ui, |ui| show_details(ui, session));
+            .show(ui, |ui| show_details(ui, sessions, session, selected));
     });
 }
 
-fn show_details(ui: &mut egui::Ui, session: &Session) {
+fn show_details(
+    ui: &mut egui::Ui,
+    sessions: &[Session],
+    session: &Session,
+    selected: &mut Option<Selection>,
+) {
     let provider = provider_name(session.provider);
     let id = session.provider_id();
     widgets::section_heading(ui, None, "Session");
@@ -852,7 +857,20 @@ fn show_details(ui: &mut egui::Ui, session: &Session) {
 
     widgets::section_heading(ui, None, "Lineage");
     widgets::property_row(ui, "Parent session", |ui| {
-        mono(ui, present(session.parent_id.as_deref()).unwrap_or(NA));
+        let parent = tree::recorded_parent(session, |provider, id| {
+            sessions
+                .iter()
+                .find(|s| s.provider == provider && s.id == id)
+        });
+        let Some(parent) = parent else {
+            mono(ui, present(session.parent_id.as_deref()).unwrap_or(NA));
+            return;
+        };
+        if ui.link(display_name(parent)).clicked() {
+            *selected = Some((parent.provider, parent.row_key().to_owned()));
+            // The list is already drawn; show the new selection in the next frame.
+            ui.ctx().request_repaint();
+        }
     });
     field(ui, "Git branch / worktree", session.git_branch.as_deref());
 
@@ -1639,6 +1657,90 @@ mod tests {
         assert_eq!(formatted_duration(start, start), "00m 00s");
         assert_eq!(formatted_duration(None, start), "n/a");
         assert_eq!(formatted_duration(activity(1), start), "n/a");
+    }
+
+    #[test]
+    fn details_link_a_listed_parent_from_the_keyboard() {
+        use Provider::{Claude, Codex};
+        use egui::accesskit::Role;
+        // (child, its parent's provider, search that hides the parent, linked)
+        for (child, parent, query, linked) in [
+            (Claude, Claude, "", true),
+            (Codex, Claude, "", true),
+            (Claude, Claude, "child", true),
+            (Claude, Codex, "", false),
+        ] {
+            let named = |provider, id: &str, name: &str| Session {
+                provider,
+                id: id.into(),
+                name: Some(name.into()),
+                role: None,
+                task_id: None,
+                ..session()
+            };
+            let sessions = [
+                named(parent, "p1", "lead"),
+                Session {
+                    parent_id: Some("p1".into()),
+                    ..named(child, "c1", "child")
+                },
+            ];
+            let ctx = egui::Context::default();
+            fonts::install(&ctx);
+            ctx.enable_accesskit();
+            let mut list = List::default();
+            list.filters.query = query.into();
+            let mut selected = Some((child, "c1".to_owned()));
+            let mut frame = |selected: &mut Option<Selection>, key: Option<egui::Key>| {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 1000.0),
+                    )),
+                    events: key
+                        .map(|key| egui::Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers: Default::default(),
+                        })
+                        .into_iter()
+                        .collect(),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    ui.columns(2, |columns| {
+                        let root = Path::new("example");
+                        let ui = &mut columns[0];
+                        session_list(ui, &sessions, root, Ok(true), selected, &mut list);
+                        session_details(&mut columns[1], &sessions, selected);
+                    });
+                });
+                out.textures_delta.clear();
+                out.platform_output.accesskit_update.unwrap()
+            };
+            let nodes = frame(&mut selected, None).nodes;
+            let link = nodes.iter().find(|(_, node)| node.role() == Role::Link);
+            assert_eq!(link.is_some(), linked, "{child:?} {query}");
+            let Some((link, node)) = link else {
+                assert!(nodes.iter().any(|(_, node)| node.value() == Some("p1")));
+                continue;
+            };
+            assert_eq!(node.label(), Some("lead"));
+            // Enter only on the link: other details buttons open external programs.
+            let focused =
+                (0..40).any(|_| frame(&mut selected, Some(egui::Key::Tab)).focus == *link);
+            assert!(focused, "Tab never reached the link");
+            frame(&mut selected, Some(egui::Key::Enter));
+            assert_eq!(selected, Some((parent, "p1".to_owned())));
+            // The parent's details, with the list's search and rows left as they were.
+            let nodes = frame(&mut selected, None).nodes;
+            assert!(nodes.iter().all(|(_, node)| node.role() != Role::Link));
+            assert!(nodes.iter().any(|(_, node)| node.value() == Some("p1")));
+            assert_eq!(list.filters.query, query);
+            assert!(!list.rows(&sessions).iter().any(|row| row.expanded) || !query.is_empty());
+        }
     }
 
     #[test]

@@ -9,6 +9,18 @@ struct Tree {
     children: Vec<Vec<usize>>,
 }
 
+/// The recorded parent: same provider first, then a Claude session for a Codex one.
+pub(super) fn recorded_parent<T>(
+    session: &Session,
+    find: impl Fn(Provider, &str) -> Option<T>,
+) -> Option<T> {
+    let id = session.parent_id.as_deref()?;
+    find(session.provider, id).or_else(|| match session.provider {
+        Provider::Codex => find(Provider::Claude, id),
+        Provider::Claude => None,
+    })
+}
+
 /// Parent edges come only from `parent_id`, plus one starter edge: Codex workers with a
 /// task go under the single Claude session whose role is "Orchestrator". A Codex session's
 /// parent can be a Claude session, so its own children become grandchildren of that session.
@@ -33,12 +45,7 @@ fn build_tree(sessions: &[&Session]) -> Tree {
         .iter()
         .enumerate()
         .map(|(i, s)| {
-            let known = s.parent_id.as_deref().and_then(|id| {
-                find(s.provider, id).or_else(|| match s.provider {
-                    Provider::Codex => find(Provider::Claude, id),
-                    Provider::Claude => None,
-                })
-            });
+            let known = recorded_parent(s, find);
             // A recorded parent that is out of view makes a root, never an Orchestrator child.
             let starter =
                 (s.provider == Provider::Codex && s.task_id.is_some() && s.parent_id.is_none())
