@@ -5,6 +5,8 @@
 
 mod claude;
 mod codex;
+#[cfg(windows)]
+mod drag;
 mod localtime;
 mod model;
 mod proc;
@@ -76,6 +78,8 @@ fn run(folder: Option<PathBuf>, transparent: bool, updated: bool) -> eframe::Res
             ..Default::default()
         },
         Box::new(move |cc| {
+            #[cfg(windows)]
+            drag::install(cc);
             // Windows 11 Mica; any error (older Windows) leaves glass off.
             #[cfg(windows)]
             let glass = transparent && window_vibrancy::apply_mica(cc, Some(true)).is_ok();

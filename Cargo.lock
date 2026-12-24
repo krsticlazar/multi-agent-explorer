@@ -1278,6 +1278,7 @@ version = "0.1.6"
 dependencies = [
  "eframe",
  "minisign-verify",
+ "raw-window-handle",
  "rfd",
  "serde_json",
  "sha2",
