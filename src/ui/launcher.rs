@@ -68,7 +68,8 @@ impl Launcher {
         let (check_sender, checks) = mpsc::channel();
         let mut launcher = Self {
             ctx: ctx.clone(),
-            workspaces: load(),
+            // Tests must not read the real list or check its folders.
+            workspaces: if cfg!(test) { Vec::new() } else { load() },
             exists: HashMap::new(),
             check_count: 0,
             check_sender,
