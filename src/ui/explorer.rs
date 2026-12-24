@@ -245,8 +245,12 @@ impl List {
         self.filters.attention
     }
 
+    /// Clears the search and the other filters too, so none of the counted sessions stays hidden.
     pub(super) fn set_attention_only(&mut self, on: bool) {
-        self.filters.attention = on;
+        self.filters = Filters {
+            attention: on,
+            ..Default::default()
+        };
     }
 
     fn rows(&mut self, sessions: &[Session]) -> &[Row] {
@@ -1186,6 +1190,28 @@ mod tests {
         let shown: Vec<_> = list.rows(&sessions).iter().map(|r| r.index).collect();
         assert_eq!(shown, [0, 1]);
         list.filters = Filters::default(); // what `Clear filters` does
+        assert_eq!(list.rows(&sessions).len(), 2);
+
+        // A search and filters that hide them are cleared by the click, both ways.
+        let hiding = Filters {
+            query: "quiet".into(),
+            status: Some("Unknown".into()),
+            provider: Some("Claude Code".into()),
+            model: Some("none".into()),
+            role: Some("none".into()),
+            attention: false,
+        };
+        list.filters = hiding.clone();
+        assert!(list.rows(&sessions).is_empty());
+        list.set_attention_only(true);
+        let shown: Vec<_> = list.rows(&sessions).iter().map(|r| r.index).collect();
+        assert_eq!(shown, [0, 1]);
+        list.filters = Filters {
+            attention: true,
+            ..hiding
+        };
+        list.set_attention_only(false);
+        assert!(!list.filters.is_active());
         assert_eq!(list.rows(&sessions).len(), 2);
     }
 

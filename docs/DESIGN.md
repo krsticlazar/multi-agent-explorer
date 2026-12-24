@@ -195,10 +195,14 @@ Animations never delay an action: clicks act on the frame they arrive.
   `N need attention` (`1 needs attention`), hidden at zero. It counts sessions
   that are Waiting, Question, Blocked, Partial, Rate Limited, Failed or
   Interrupted and were active in the last 24 hours. A Claude subagent that
-  was stopped on purpose (status Interrupted) is left out. A click opens Sessions and
-  filters the list to them; the button then tints like an active filter, and a
-  second click or `Clear filters` shows everything again. In a narrow window
-  the strip first drops the status names, then the attention words.
+  was stopped on purpose (status Interrupted) is left out. A click opens Sessions,
+  clears the search and the other filters and shows just those sessions; the
+  button then tints like an active filter, and a second click or `Clear
+  filters` shows everything again. In a narrow window the strip first drops
+  the status names, then the attention words.
+- The window title carries the count too, as
+  `(2) example-project - Multi-Agent Explorer`, without a number at zero,
+  before the first scan or on a scan error.
 - Sessions: two glass panels with an 12 pt gap, the list at 676 pt, its
   widest realistic row, giving way down to 456 pt so that details keep at least
   280 pt. Overview: one scrolling column of glass cards
