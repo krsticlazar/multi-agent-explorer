@@ -120,8 +120,16 @@ impl Processes {
     }
 
     fn add_exec(&mut self, pid: u32, args: &[OsString], cwd: Option<&Path>, tasks_root: &Path) {
-        // Skip the program itself; the arguments of interest follow `exec`.
-        let Some(exec) = args.iter().skip(1).position(|arg| arg == "exec") else {
+        // Skip the program itself; the arguments of interest follow `exec` or its alias `e`.
+        let Some(exec) = args.iter().enumerate().skip(1).position(|(at, arg)| {
+            arg == "exec"
+                // A lone `e` counts only after `codex`: `node` and `claude` arguments come here too.
+                || arg == "e"
+                    && args[..at].iter().any(|arg| {
+                        let stem = Path::new(arg).file_stem();
+                        stem.is_some_and(|stem| stem.eq_ignore_ascii_case("codex"))
+                    })
+        }) else {
             return;
         };
         let args = &args[exec + 2..];
@@ -678,6 +686,16 @@ mod tests {
         assert!(processes.unreadable_exec_cwd);
         let mut processes = Processes::default();
         processes.add_exec(123, &args("exec -o .runtime/tasks/TASK-001/r"), None, tasks);
+        assert!(!processes.unreadable_exec_cwd);
+        for line in [
+            "codex e resume aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "node npm/codex.js -c x=1 e resume aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        ] {
+            let mut processes = Processes::default();
+            processes.add_exec(123, &args(line), Some(Path::new("/demo")), tasks);
+            assert_eq!(processes.pids.len(), 1, "{line}");
+        }
+        processes.add_exec(123, &args("node tool.js e"), None, tasks);
         assert!(!processes.unreadable_exec_cwd);
     }
 
