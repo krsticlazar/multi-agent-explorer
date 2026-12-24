@@ -3,7 +3,7 @@
 Rules:
 - Stack: Rust + egui/eframe, one exe per OS.
 - Read-only. Polls every 5 s. Reads Claude Code transcripts and Codex rollouts. No `notify`, no `rusqlite`.
-- Workers: Claude subagents on 5.6 models (an Opus orchestrator, Sonnet workers) for bigger tasks; the lead does small fixes itself (see the 2026-12-21 decision). At most 3 run in parallel, each in its own worktree.
+- Workers: Claude subagents on 5.6 models (an Opus orchestrator, Sonnet workers) for bigger tasks; the lead does small fixes itself (see the 2026-12-21 decision). At most 3 run in parallel, each in its own worktree. The Sol (judgment) and Luna (mechanical) labels below are the original assignment.
 - One review per phase.
 - Fixtures are synthetic and live in `tests/fixtures`.
 - **[CRITICAL]** marks steps that touch security, a public contract or deployment.
@@ -202,16 +202,19 @@ Done on `next-0.1.8` (2026-12-24; not merged or released)
 - Cleanup: windows-sys for the local time offset (`5f0ddb8`), one path normalization (`ee775b0`), stale comments (`584c1bd`).
 - Third-party GitHub Actions are pinned to commit IDs (`61b229c`). The pinned workflows have not run, because Actions is locked.
 
-Planner choices on `next-0.1.8` (the owner has not been asked); each can be reverted by its commit:
-- Subagents stopped on purpose leave the attention count, Claude only (`92876fe`).
-- "quiet" appears after 10 minutes (`03df653`).
-- Children sort by subtree activity (`3183898`).
-- Clicking "N need attention" clears the search and other filters (`60b2125`).
-- An opened saved folder that is gone shows its error in the dashboard (`b83ae7b`).
+Planner choices, the owner has not been asked (how to undo each):
+- Which statuses need attention, and the 24 hours, from 0.1.7 (edit `needs_attention` in `src/ui/explorer.rs`).
+- Subagents stopped on purpose leave the attention count, Claude only (remove the first `if` in `needs_attention`, its test cases and the sentence in docs/DESIGN.md).
+- "quiet" appears after 10 minutes (revert `bcaeb1b`, then `03df653`).
+- Children sort by subtree activity (revert `3183898`).
+- Clicking "N need attention" clears the search and other filters (revert `60b2125`).
+- The window title carries the count (revert `dc6b7f3`).
+- An opened saved folder that is gone shows its error in the dashboard (revert `b83ae7b`).
+- Real project names were replaced in the public documents; git history keeps them (`4b20685` shows the old text).
 
 Considered and rejected for now: a `codex resume` command, a faster first scan, `accesskit`, the chevron as a Tab stop, the `report.md` path in details, a non-optional download total, marking an unfinished subagent Interrupted by age, tests as a separate task, rechecking `(missing)` folders on a timer, arrow keys in the list, cost estimates, history charts and notifications.
 
-Open after v0.1.6
+v0.1.6 after its release
 - Tested live with ten parallel labeled runs (all nested, each status matched the end time Codex recorded) and earlier with a run that had its own subagent.
 - The bootstrap templates in multi-agent-project-starter do not add the label yet. That repository's own agents do it from a local brief; MAX does not depend on it.
 - The update from the published 0.1.5 to 0.1.6: the 0.1.5 updater code found, downloaded and verified the live release, and debug builds passed the swap and the rename.
