@@ -1,7 +1,9 @@
 use std::{
+    collections::HashMap,
     env, fs, io,
     io::Write,
     path::{Path, PathBuf},
+    sync::mpsc,
 };
 
 use eframe::egui::{self, Align, Button, CentralPanel, Label, Layout, MenuBar, Panel, RichText};
@@ -22,6 +24,10 @@ const MIN_ROWS_HEIGHT: f32 = 80.0;
 pub struct Launcher {
     ctx: egui::Context,
     workspaces: Vec<PathBuf>,
+    /// Whether a saved folder exists, as far as the background checks have answered.
+    exists: HashMap<PathBuf, bool>,
+    check_sender: mpsc::Sender<(PathBuf, bool)>,
+    checks: mpsc::Receiver<(PathBuf, bool)>,
     open: Option<App>,
     error: Option<String>,
     title: String,
@@ -52,9 +58,13 @@ impl Launcher {
                     egui::TextureOptions::LINEAR,
                 )
             });
+        let (check_sender, checks) = mpsc::channel();
         let mut launcher = Self {
             ctx: ctx.clone(),
             workspaces: load(),
+            exists: HashMap::new(),
+            check_sender,
+            checks,
             open: None,
             error: None,
             title: String::new(),
@@ -62,6 +72,7 @@ impl Launcher {
             glass,
             update: Updater::new(ctx, check_updates),
         };
+        launcher.check_folders();
         if let Some(folder) = folder {
             launcher.open(folder);
         }
@@ -74,6 +85,8 @@ impl Launcher {
             self.error = Some(format!("Not a folder: {}", folder.display()));
             return;
         }
+        // It is there now, whatever an older check said.
+        self.exists.insert(folder.clone(), true);
         self.remember(folder.clone());
         self.open = Some(App::new(&self.ctx, folder));
     }
@@ -82,6 +95,29 @@ impl Launcher {
     fn refresh(&mut self) {
         if let Some(app) = &self.open {
             self.open = Some(App::new(&self.ctx, app.root.clone()));
+        }
+    }
+
+    /// Checks every saved folder off the UI thread, each on its own thread: an unreachable
+    /// network path can block for many seconds, and must not hold back the others.
+    fn check_folders(&self) {
+        for folder in self.workspaces.clone() {
+            let (results, ctx) = (self.check_sender.clone(), self.ctx.clone());
+            // A thread that cannot start leaves the row as it was.
+            let _ = std::thread::Builder::new().spawn(move || {
+                let exists = folder.is_dir();
+                if results.send((folder, exists)).is_ok() {
+                    ctx.request_repaint();
+                }
+            });
+        }
+    }
+
+    fn receive_checks(&mut self) {
+        for (folder, exists) in self.checks.try_iter() {
+            if self.workspaces.contains(&folder) {
+                self.exists.insert(folder, exists);
+            }
         }
     }
 
@@ -126,7 +162,10 @@ impl Launcher {
         match result {
             Ok(list) => {
                 self.workspaces = list;
+                self.exists
+                    .retain(|folder, _| self.workspaces.contains(folder));
                 self.error = None;
+                self.check_folders();
             }
             Err(error) => {
                 self.error = Some(format!(
@@ -165,6 +204,7 @@ impl Launcher {
                     .clicked()
                 {
                     self.open = None;
+                    self.check_folders();
                 }
                 ui.separator();
                 if ui.button("Exit").clicked() {
@@ -201,6 +241,7 @@ impl Launcher {
     }
 
     fn list(&mut self, ui: &mut egui::Ui) {
+        self.receive_checks();
         ui.spacing_mut().scroll.dormant_handle_opacity = 0.35;
         egui::ScrollArea::vertical()
             .id_salt("start_scroll")
@@ -279,7 +320,8 @@ impl Launcher {
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         for (index, folder) in self.workspaces.clone().into_iter().enumerate() {
-                            match workspace_row(ui, &folder) {
+                            let missing = self.exists.get(&folder) == Some(&false);
+                            match workspace_row(ui, &folder, missing) {
                                 Some(RowAction::Open) => self.open(folder),
                                 Some(RowAction::Remove) => remove = Some(index),
                                 Some(RowAction::Focus) => focused_row = true,
@@ -328,8 +370,7 @@ enum RowAction {
 }
 
 /// One workspace: folder name over its full path. The row opens it; Remove sits on the right.
-fn workspace_row(ui: &mut egui::Ui, folder: &Path) -> Option<RowAction> {
-    let missing = !folder.is_dir();
+fn workspace_row(ui: &mut egui::Ui, folder: &Path, missing: bool) -> Option<RowAction> {
     let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), 52.0));
     let id = ui.make_persistent_id(("workspace", folder));
     let sense = if missing {
@@ -705,7 +746,7 @@ mod tests {
             ui.spacing_mut().item_spacing.y = 2.0;
             let top = ui.cursor().top();
             for name in ["one", "two", "three"] {
-                workspace_row(ui, Path::new(name));
+                workspace_row(ui, Path::new(name), false);
             }
             assert_eq!(ui.cursor().top() - top, 3.0 * (52.0 + 2.0));
         });
@@ -897,7 +938,7 @@ mod tests {
             press(egui::Modifiers::NONE);
             press(egui::Modifiers::NONE);
             let in_row = focused(&ctx);
-            assert!(in_row.height() == 24.0, "not in a row: {in_row:?}");
+            assert!(in_row.height() == 52.0, "not in a row: {in_row:?}");
             assert!(window.contains_rect(in_row), "row {rows}: {in_row:?}");
         }
     }
@@ -913,7 +954,7 @@ mod tests {
             let _ = settle(&ctx, &mut launcher, window, vec![tab]);
         }
         let in_row = focused(&ctx);
-        assert!(in_row.height() == 24.0, "not in a row: {in_row:?}");
+        assert!(in_row.height() == 52.0, "not in a row: {in_row:?}");
         assert!(window.contains_rect(in_row), "{in_row:?}");
     }
 
@@ -1026,6 +1067,36 @@ mod tests {
                 .is_some_and(|(focus, entry)| window.contains_rect(focus) && focus.contains(entry))
         });
         assert!(reached);
+    }
+
+    #[test]
+    fn folders_are_checked_in_the_background() {
+        let (ctx, mut launcher, window) = start_page(960.0, 680.0, 0);
+        let there = env::temp_dir();
+        let gone = there.join(format!("max-no-such-folder-{}", std::process::id()));
+        launcher.workspaces = vec![there.clone(), gone.clone()];
+        // No result yet: nothing is called missing, not even the folder that is.
+        let output = settle(&ctx, &mut launcher, window, vec![egui::Event::PointerGone]);
+        assert!(painted(&output, "(missing)").is_none());
+
+        launcher.check_folders();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !(launcher.exists.contains_key(&there) && launcher.exists.contains_key(&gone)) {
+            assert!(std::time::Instant::now() < deadline, "no answer");
+            std::thread::yield_now();
+            launcher.receive_checks();
+        }
+        assert!(launcher.exists[&there]);
+        assert!(!launcher.exists[&gone]);
+        let output = settle(&ctx, &mut launcher, window, Vec::new());
+        assert!(painted(&output, "(missing)").is_some());
+
+        // A late answer about a folder that left the list is dropped.
+        launcher.workspaces = vec![there];
+        launcher.exists.remove(&gone);
+        launcher.check_sender.send((gone.clone(), false)).unwrap();
+        launcher.receive_checks();
+        assert!(!launcher.exists.contains_key(&gone));
     }
 
     #[test]
