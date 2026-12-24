@@ -7,7 +7,7 @@ use crate::{
     store::{file_metadata, tail_lines},
 };
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -325,6 +325,7 @@ impl Scanner {
         let mut exec = HashSet::new();
         let mut labels = HashMap::new();
         let mut attempts = HashMap::new();
+        let mut parent_agents = BTreeSet::new();
         // Most files belong to other projects and never change folder, so look at them rarely.
         let others = self
             .others_checked
@@ -362,6 +363,16 @@ impl Scanner {
                     if session.parent_id.is_none() || !records.is_empty() {
                         session.proc_state =
                             processes.claude_state(records, parent_listed, tail.modified, wall);
+                    }
+                    if let Transcript::Claude(file) = &tail.transcript
+                        && let Some(agent) = file.parent_agent()
+                    {
+                        // Keyed by the lead too, so only the copy that gets listed is moved.
+                        parent_agents.insert((
+                            id.clone(),
+                            session.parent_id.clone(),
+                            agent.to_owned(),
+                        ));
                     }
                     if tail.first_cwd.is_none() {
                         pending.push(session);
@@ -457,6 +468,8 @@ impl Scanner {
             }
         }
         inherit_parent_process_state(&mut claude);
+        // Only now: process checks above find the lead through parent_id.
+        nest_agents(&mut claude, parent_agents);
 
         for task in &starter.tasks {
             let attempt = task
@@ -622,6 +635,25 @@ fn inherit_parent_process_state(sessions: &mut HashMap<String, Session>) {
         }
         let state = at.proc_state;
         sessions.get_mut(&id).unwrap().proc_state = state;
+    }
+}
+
+/// Moves each subagent from its lead to the listed agent that started it, never closing a cycle.
+fn nest_agents(
+    sessions: &mut HashMap<String, Session>,
+    parent_agents: BTreeSet<(String, Option<String>, String)>,
+) {
+    for (id, lead, agent) in parent_agents {
+        let cycle = std::iter::successors(Some(&agent), |at| sessions.get(*at)?.parent_id.as_ref())
+            .take(sessions.len() + 1)
+            .any(|at| *at == id);
+        if !cycle
+            && sessions.contains_key(&agent)
+            && let Some(session) = sessions.get_mut(&id)
+            && session.parent_id == lead
+        {
+            session.parent_id = Some(agent);
+        }
     }
 }
 
@@ -1572,6 +1604,77 @@ mod tests {
                 ProcState::Alive
             };
             assert_eq!(session.proc_state, proc_state, "{id}");
+        }
+    }
+
+    #[test]
+    fn subagents_nest_under_the_agent_that_started_them() {
+        use crate::{model::Status, status::display_status};
+        use serde_json::json;
+
+        let root = std::env::temp_dir().join(format!("max-nest-{}", std::process::id()));
+        let transcripts = root.join("claude/projects/p");
+        let live = root.join("claude/sessions");
+        let subagents = transcripts.join("main/subagents");
+        for path in [&live, &subagents] {
+            fs::create_dir_all(path).unwrap();
+        }
+        let processes = Processes::refresh(&root);
+        // This test process stands in for a live Claude Code process.
+        let pid = sysinfo::Pid::from_u32(std::process::id());
+        let mut system = sysinfo::System::new().unwrap();
+        system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
+        let started = system.process(pid).unwrap().start_time() * 1000;
+        let record = json!({"pid": pid.as_u32(), "startedAt": started, "sessionId": "main",
+            "cwd": root});
+        fs::write(live.join("1.json"), record.to_string()).unwrap();
+
+        let done = json!({"type": "system", "subtype": "turn_duration"});
+        let open = json!({"type": "user", "message": {"content": "synthetic"}});
+        let write = |path: PathBuf, agent: Option<&str>, mut row: serde_json::Value| {
+            row["sessionId"] = json!("main");
+            row["cwd"] = json!(root);
+            if let Some(agent) = agent {
+                row["agentId"] = json!(agent);
+            }
+            fs::write(path, format!("{row}\n")).unwrap();
+        };
+        write(transcripts.join("main.jsonl"), None, open.clone());
+        let agents = [
+            ("mid", json!(null), &open, "main"),
+            ("finished", json!("mid"), &done, "mid"),
+            ("working", json!("mid"), &open, "mid"),
+            ("orphan", json!("absent"), &done, "main"),
+            ("odd", json!(7), &done, "main"),
+            ("self", json!("self"), &done, "main"),
+            // "x" is applied first, so "y" is the one that would close the cycle.
+            ("x", json!("y"), &done, "y"),
+            ("y", json!("x"), &done, "main"),
+        ];
+        for (id, parent, row, _) in &agents {
+            let path = subagents.join(format!("agent-{id}.jsonl"));
+            let meta = json!({"parentAgentId": parent});
+            fs::write(path.with_extension("meta.json"), meta.to_string()).unwrap();
+            write(path, Some(id), (*row).clone());
+        }
+
+        let mut scanner = Scanner::new(&root);
+        scanner.claude_home = Some(root.join("claude"));
+        scanner.codex_home = None;
+        scanner.roots = HashSet::from([root.clone()]);
+        let now = Instant::now();
+        let first = scanner.snapshot(&processes, now);
+        // The second pass rebuilds the file map, whose iteration order must not matter.
+        let second = scanner.snapshot(&processes, now + Duration::from_secs(10));
+        fs::remove_dir_all(&root).unwrap();
+        for sessions in [first, second] {
+            assert_eq!(sessions.len(), agents.len() + 1);
+            let find = |id: &str| sessions.iter().find(|s| s.id == id).unwrap();
+            for (id, _, _, parent) in &agents {
+                assert_eq!(find(id).parent_id.as_deref(), Some(*parent), "{id}");
+            }
+            assert_eq!(display_status(find("finished")), Status::Completed);
+            assert_eq!(display_status(find("working")), Status::Running);
         }
     }
 

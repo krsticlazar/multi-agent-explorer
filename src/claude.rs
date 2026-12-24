@@ -115,6 +115,7 @@ pub struct ClaudeFile {
     meta_read: bool,
     description: Option<String>,
     agent_type: Option<String>,
+    parent_agent: Option<String>,
 }
 
 impl ClaudeFile {
@@ -266,6 +267,12 @@ impl ClaudeFile {
         self.description = text(&value["description"]);
         // The default agent type adds nothing to the name.
         self.agent_type = text(&value["agentType"]).filter(|kind| kind != "general-purpose");
+        self.parent_agent = text(&value["parentAgentId"]);
+    }
+
+    /// The agent that started this subagent; `None` when the lead did.
+    pub fn parent_agent(&self) -> Option<&str> {
+        self.parent_agent.as_deref()
     }
 
     pub fn cwd(&self) -> Option<&str> {
