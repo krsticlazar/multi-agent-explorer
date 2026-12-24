@@ -483,13 +483,24 @@ impl eframe::App for Launcher {
         if let Some(app) = &mut self.open {
             eframe::App::logic(app, ctx, frame);
         }
+        // Here and not in `ui`, which a minimized window never runs.
+        let title = match &self.open {
+            Some(app) => {
+                let count = match app.attention() {
+                    0 => String::new(),
+                    count => format!("({count}) "),
+                };
+                format!("{count}{} - Multi-Agent Explorer", app.folder_name())
+            }
+            None => "Multi-Agent Explorer".to_owned(),
+        };
+        if title != self.title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        let title = match &self.open {
-            Some(app) => format!("{} - Multi-Agent Explorer", app.folder_name()),
-            None => "Multi-Agent Explorer".to_owned(),
-        };
         let ctx = ui.ctx().clone();
         if self.first_frame.is_none() {
             self.first_frame = Some(ctx.cumulative_frame_nr());
@@ -501,10 +512,6 @@ impl eframe::App for Launcher {
             ctx.content_rect(),
             self.glass,
         );
-        if title != self.title {
-            ui.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
-            self.title = title;
-        }
         if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::F5)) {
             self.refresh();
         }
@@ -1127,6 +1134,56 @@ mod tests {
             });
             assert_eq!(CONFIRMED.load(Relaxed), 1);
         }
+    }
+
+    #[test]
+    fn logic_alone_sends_the_title_with_the_attention_count() {
+        use crate::model::{ProcState, TurnState};
+        use crate::ui::tests::{app, crowded};
+        let ctx = egui::Context::default();
+        let mut launcher = Launcher::new(&ctx, None, false, false);
+        let mut app_frame = eframe::Frame::_new_kittest();
+        // As for a minimized window; returns the title that was sent, if any.
+        let mut sent = |launcher: &mut Launcher| {
+            let output = ctx.run_logic(&egui::RawInput::default(), |ctx| {
+                eframe::App::logic(launcher, ctx, &mut app_frame)
+            });
+            let mut commands = output.viewport_commands.into_values().flatten();
+            commands.find_map(|command| match command {
+                egui::ViewportCommand::Title(title) => Some(title),
+                _ => None,
+            })
+        };
+        assert_eq!(sent(&mut launcher).unwrap(), "Multi-Agent Explorer");
+
+        let (refreshes, receiver) = mpsc::channel();
+        launcher.open = Some(App {
+            refreshes: receiver,
+            ..app()
+        });
+        let plain = "example - Multi-Agent Explorer";
+        assert_eq!(sent(&mut launcher).unwrap(), plain, "before the first scan");
+
+        let interrupted = |count| {
+            Some(crate::ui::Refresh {
+                sessions: crowded(&[(count, ProcState::Dead, TurnState::InProgress)]).sessions,
+                plan: None,
+                finished: std::time::Instant::now(),
+                errors: Vec::new(),
+            })
+        };
+        for count in [1, 2] {
+            refreshes.send(interrupted(count)).unwrap();
+            let title = format!("({count}) {plain}");
+            assert_eq!(sent(&mut launcher), Some(title));
+        }
+        assert_eq!(sent(&mut launcher), None, "unchanged");
+        refreshes.send(None).unwrap();
+        assert_eq!(sent(&mut launcher).unwrap(), plain, "scan error");
+        refreshes.send(interrupted(1)).unwrap();
+        assert!(sent(&mut launcher).is_some());
+        refreshes.send(interrupted(0)).unwrap();
+        assert_eq!(sent(&mut launcher).unwrap(), plain, "nobody waits");
     }
 
     #[test]

@@ -184,6 +184,18 @@ impl App {
         }
     }
 
+    /// Sessions that need the user; 0 while the data cannot be trusted.
+    fn attention(&self) -> usize {
+        if self.scan_error.is_some() || !self.scanned {
+            return 0;
+        }
+        let now = SystemTime::now();
+        let sessions = self.sessions.iter();
+        sessions
+            .filter(|session| explorer::needs_attention(session, now))
+            .count()
+    }
+
     /// Right-to-left parent: the strip sits flush right.
     fn counts(&mut self, ui: &mut egui::Ui) {
         let mut counts = [0; 3];
@@ -202,15 +214,7 @@ impl App {
                 value.to_string()
             }
         };
-        let now = SystemTime::now();
-        let attention = if self.scan_error.is_some() || !self.scanned {
-            0
-        } else {
-            let sessions = self.sessions.iter();
-            sessions
-                .filter(|session| explorer::needs_attention(session, now))
-                .count()
-        };
+        let attention = self.attention();
         let words = explorer::attention_words(attention);
         let extra = if attention > 0 {
             widgets::lamp_toggle_width(ui, &words) + theme::S3
@@ -409,7 +413,7 @@ mod tests {
     use super::*;
     use crate::model::{ProcState, Session, Tokens, TurnState};
 
-    fn app() -> App {
+    pub(super) fn app() -> App {
         App {
             root: PathBuf::from("example"),
             refreshes: mpsc::channel().1,
@@ -506,7 +510,7 @@ mod tests {
         ctx
     }
 
-    fn crowded(groups: &[(usize, ProcState, TurnState)]) -> App {
+    pub(super) fn crowded(groups: &[(usize, ProcState, TurnState)]) -> App {
         let mut app = app();
         app.scanned = true;
         for &(count, proc_state, turn_state) in groups {
