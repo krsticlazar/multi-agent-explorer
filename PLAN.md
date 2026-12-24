@@ -2,27 +2,13 @@
 
 Rules:
 - Stack: Rust + egui/eframe, one exe per OS.
-- Read-only. Polls every 5 s. Reads Codex rollouts only. No `notify`, no `rusqlite`.
-- Workers: Sol for judgment, Luna for mechanical work. At most 3 run in parallel, each in its own worktree.
+- Read-only. Polls every 5 s. Reads Claude Code transcripts and Codex rollouts. No `notify`, no `rusqlite`.
+- Workers: Claude subagents on 5.6 models (an Opus orchestrator, Sonnet workers) for bigger tasks; the lead does small fixes itself (see the 2026-12-21 decision). At most 3 run in parallel, each in its own worktree.
 - One review per phase.
 - Fixtures are synthetic and live in `tests/fixtures`.
 - **[CRITICAL]** marks steps that touch security, a public contract or deployment.
 - **[GATE]** marks steps that wait for the owner.
 - License: MIT, the same as the starter.
-
-Source layout:
-
-```
-src/main.rs
-src/model.rs
-src/status.rs
-src/scan.rs
-src/claude.rs
-src/codex.rs
-src/starter.rs
-src/proc.rs
-src/ui/{mod,theme,explorer,overview,tree}.rs
-```
 
 ## Phase 0: Owner gates
 
@@ -118,21 +104,17 @@ src/ui/{mod,theme,explorer,overview,tree}.rs
 
 **MVP:** phases 1–3 and 6.
 **Next:** phases 4 and 5.
-**Later:**
-- the Codex SQLite catalog;
-- a last-activity line;
-- a Waiting status;
-- downloading MAX from the starter.
+**Later:** the last-activity line and the Waiting status are done. The Codex SQLite catalog and downloading MAX from the starter are not planned.
 
 ## Risks
 
-- sysinfo may not read another process's cwd.
+- sysinfo cannot read every process's cwd (it read 27 of 28 agent processes).
 - glow may fail over RDP.
 - Claude and Codex file formats may change.
-- `codex://` links are not yet verified.
-- The Claude busy status value is only inferred.
+- `codex://` links were tested by hand on 2026-12-15.
+- Live Claude files show `busy` as well as `idle`; MAX reads `idle` and `waiting` and does not map `busy`.
 - SmartScreen and Gatekeeper warnings on unsigned exes.
-- Linux and macOS builds are tested only in CI.
+- Linux and macOS builds are not tested at all while GitHub Actions is locked.
 
 ## After v1 (owner requests 2026-12-13 to 2026-12-15)
 
@@ -196,7 +178,7 @@ Done in v0.1.6 (branch `nested-0.1.6`, 2026-12-22)
 - After an update, an exe that still has a release file name is renamed to the new version, and the footer shows the version. Before, `max-0.1.4-windows-x86_64.exe` kept that name with 0.1.5 inside, which looked like a failed update. A name the user chose is kept. The new version renames itself once the old process is gone, so rollback is unchanged.
 - A Claude subagent copied into a continued session no longer jumps between the two parents.
 
-Done on `launcher-scroll-0.1.7` (2026-12-22, tested by the owner; not merged or released, because the owner wants to add something else to 0.1.7 first)
+Done on `launcher-scroll-0.1.7` (2026-12-22, tested by the owner; not merged or released yet: what is left is merge and release)
 - On the start page only the workspace rows scroll. The title, the buttons and the list path stay in the window, and the scroll bar shows without hovering. Before, the whole page scrolled without a visible bar, so a long list hid **Open folder...** and **Add folder...**. Tab brings a hidden row into view.
 
 Done on `launcher-scroll-0.1.7` (2026-12-24, fixes and small features; not merged or released)
@@ -229,7 +211,7 @@ Accepted limitations
 - With a good process sample, the one-hour rule for unclaimed threads restores Completed after restart even without evidence of exit.
 - Files of other projects are rechecked once a minute, so a file that moves into the open project can take that long to appear.
 - Threads archived in Codex (`archived_sessions`) are left out on purpose.
-- The first scan of a project with hundreds of compressed Codex sessions takes a few seconds.
+- The first scan of a project with hundreds of compressed Codex sessions takes 4 to 7.5 s cold.
 - Middle-only rewrites preserving sampled regions may escape detection because rereading the full prefix would defeat incremental tailing.
 - An in-flight OS read can finish after close or refresh because blocking I/O cannot be portably cancelled. No subsequent poll is made.
 
@@ -253,7 +235,7 @@ Release history
 - 2026-12-21: For bigger tasks, Claude subagents (an Opus orchestrator, Sonnet workers) are the default instead of the 2026-12-20 Codex Astra/Sol workflow. Small fixes are done by the lead directly.
 - 2026-12-21: The owner approved one network exception: a startup update check against the GitHub releases API and downloads only after explicit approval. Libraries: `ureq` with native-tls (SChannel, OS trust store), `sha2`, `minisign-verify`, `windows-sys`; releases are signed with minisign (Ed25519). The `self_update` crate is not used: it cannot verify a signature on a raw exe and pulls in more crates. The owner created the production key on 2026-12-22; the public key is compiled in from v0.1.4.
 - 2026-12-21: GUI redesign keeps egui 0.38 and glow. Glass level 1 (simulated, app-painted) everywhere plus level 3 Windows 11 Mica via `window-vibrancy` 0.8; level 2 in-app blur rejected because `egui_bg_layer` needs egui 0.37. Popups stay opaque. The Running lamp pulse is the only continuous animation.
-- 2026-12-20: New agent workflow. Codex `gpt-6.3-astra` (high) orchestrates only: it confirms each problem, writes a short brief (files, failing test, direction) and delegates implementation to native `gpt-6.2-sol` (medium) coworkers. Astra reviews the diff, runs checks plus a real-data `--dump` comparison against main, then commits and pushes. Reviews default to Sol medium; Astra high only for risky status or persistence logic. Astra does not write production code itself. Reason: the audit run had Astra write everything and delegate only reviews, which cost most of the Codex quota.
+- 2026-12-20 (replaced by the 2026-12-21 decision): Codex `gpt-6.3-astra` only orchestrated and reviewed, and `gpt-6.2-sol` coworkers implemented, because letting Astra write everything had cost most of the Codex quota.
 - 2026-12-20: Linux and macOS testing is postponed; Windows is the only verified platform.
 - 2026-12-15: Workspace launcher shipped early at owner request: the app opens on the workspace list, File menu (Open folder, Open recent, Close workspace, Exit), list kept in the OS config dir as workspaces.txt.
 - 2026-12-15: Owner GUI check passed except the 5 s clock jumps (low priority). Billing, Linux and macOS checks are postponed.
@@ -267,7 +249,7 @@ Release history
 | --- | --- | --- |
 | 1.1 | TASK-003 | done (5.8 MB exe, no VCRUNTIME; deps pinned by lead) |
 | 1.2 | TASK-004 | done: cwd readable (partial, 27/28); refresh ~25-33 ms; fallback per Q7 |
-| 1.5 | TASK-005 | done, awaiting owner design approval |
+| 1.5 | TASK-005 | done; the design was later replaced by the redesign |
 | 1.3 | TASK-006 | done: keep glow (5.5 MiB, works on llvmpipe software GL); wgpu 11.3 MiB |
 | 1.4 | TASK-007 | done (14 tests; lead fix: Interrupted needs a known-dead process) |
 | 1.6 | TASK-008 | done; fixes applied in TASK-007 (16 tests) |
@@ -282,7 +264,7 @@ Release history
 | 3.2+3.3 | TASK-016 | built; row click verified in TASK-017; lead fixed flaky rollout cache test |
 | 3.5 (GUI) | TASK-017 | done: 5/6 pass via computer use; Clear filters hidden when results exist; Copy command clipped |
 | 3.5 polish | TASK-018 | done (finished by Sonnet subagent; 53 tests) |
-| 6.1+6.2 | TASK-019 | merged; first CI run = startup_failure (likely private-repo Actions billing); owner to decide public vs billing |
+| 6.1+6.2 | TASK-019 | merged; first CI run = startup_failure (likely Actions billing); the repository is public since 2026-12-13, Actions is still locked |
 | 3.6 | TASK-020 | review PASS, 0 blocking; nits 1,3,4,5,7 queued after Phase 4 merge |
 | 4.1+4.2 | TASK-021 | done (Sonnet; 58 tests; screenshots checked) |
 | 4.3 | TASK-022 | review PASS; fixed misleading plan progress and out-of-view parent edge |
