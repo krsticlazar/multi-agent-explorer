@@ -18,7 +18,9 @@ There are no Linux or macOS downloads yet. The code has paths for both, but they
 
 - **One session tree.** Claude Code and Codex together, newest first, with subagents under the session that started them, at any depth.
 - **Search and filters** by status, provider, model and role.
-- **Session details:** model, status, times, token usage, parent session and Git branch, plus a copyable resume command for Claude Code.
+- **Attention:** the header and the window title count the sessions that need a look (waiting, failed, interrupted and the like) and were active in the last 24 hours. Click the count in the header to list only those.
+- **Quiet:** a Running session with no activity for 10 minutes or more reads `quiet N min` (or `quiet N h`), unless a session below it is Running or a search or filter is on.
+- **Session details:** model, status, times, token usage, a link to the parent session and the Git branch, plus a copyable resume command for Claude Code.
 - **Open in Codex** opens a Codex thread in the Codex desktop app.
 - **Overview:** status mix, token totals and progress from the project's `PLAN.md`.
 - **Roles and tasks** for projects that use the [multi-agent-project-starter](https://github.com/krsticlazar/multi-agent-project-starter).

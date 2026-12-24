@@ -266,6 +266,9 @@ task), Time (start, last activity, duration), Token usage (input, output,
 reasoning) and Lineage (parent session, git branch / worktree). Labels are
 144 pt secondary; values primary, IDs and paths monospace.
 
+- Under Lineage, a listed parent is shown as its display name, a link in
+  `ACCENT` that selects it; an unlisted parent shows its plain ID. Selecting it
+  does not scroll the list, expand groups or change filters.
 - `Copy ID` and `Copy command` are small buttons with a copy icon that switch
   to a check icon and `Copied` for 1.5 s.
 - `claude --resume <id>` sits in a monospace code box.
@@ -298,7 +301,8 @@ title `Workspaces` and one line of secondary text, then a glass card with a
 (Monospace, tertiary), and a quiet `Remove` ghost button on the right. A
 missing folder reads `(missing)` and cannot be opened; folders are checked in
 the background, and a row looks normal until its answer. Hovered rows fade in
-`ROW_HOVER`; the whole row opens the folder. Below sit the primary **Open folder...** and
+`ROW_HOVER`; the whole row opens the folder, at once and without checking it
+first: if it cannot be read, the dashboard shows `Folder not readable`. Below sit the primary **Open folder...** and
 the secondary **Add folder...**, then the list file path in Small tertiary
 text. When the list is longer than the window, only the rows inside the card
 scroll: the title, the buttons and the path stay in place, and a thin scroll
