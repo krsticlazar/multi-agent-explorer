@@ -178,10 +178,10 @@ Done in v0.1.6 (branch `nested-0.1.6`, 2026-12-22)
 - After an update, an exe that still has a release file name is renamed to the new version, and the footer shows the version. Before, `max-0.1.4-windows-x86_64.exe` kept that name with 0.1.5 inside, which looked like a failed update. A name the user chose is kept. The new version renames itself once the old process is gone, so rollback is unchanged.
 - A Claude subagent copied into a continued session no longer jumps between the two parents.
 
-Done on `launcher-scroll-0.1.7` (2026-12-22, tested by the owner; not merged or released yet: what is left is merge and release)
+Done on `launcher-scroll-0.1.7` (2026-12-22, tested by the owner; released in v0.1.7)
 - On the start page only the workspace rows scroll. The title, the buttons and the list path stay in the window, and the scroll bar shows without hovering. Before, the whole page scrolled without a visible bar, so a long list hid **Open folder...** and **Add folder...**. Tab brings a hidden row into view.
 
-Done on `launcher-scroll-0.1.7` (2026-12-24, fixes and small features; not merged or released)
+Done on `launcher-scroll-0.1.7` (2026-12-24, fixes and small features; released in v0.1.7)
 - A lasting read error no longer freezes the rows. After 10 seconds without a complete scan MAX shows what it could read, with the `Incomplete scan` line (`c93dff5`).
 - Self-update: a start confirms itself and removes `<exe>.update-old` only after its first painted frame, so a new version that crashes before that no longer costs the last working exe (`d49754f`, `41036d7`). A test covers the rollback of an unconfirmed update (`278b325`).
 - A Claude turn that ends in an API error reads Failed, or Rate Limited for a usage limit, until the next prompt (`1ed3003`).
@@ -191,7 +191,8 @@ Done on `launcher-scroll-0.1.7` (2026-12-24, fixes and small features; not merge
 - "N need attention" in the header filters the list; collapsed parents show the same count (`6d58f30`, `88a4d55`, design text `c9ff9dc`). It covers Waiting, Question, Blocked, Partial, Rate Limited, Failed and Interrupted with activity in the last 24 hours; `needs_attention` in `src/ui/explorer.rs` holds both rules.
 - Start page: a long error wraps, a very low window scrolls as a whole, File > Open recent scrolls, and folders are checked in the background, because an unreachable network path blocked the window for 21 seconds (`8f7ee29`, `edd77d8`, `31204d3`, `bb52fdd`, `b9ca01a`).
 
-Done on `next-0.1.8` (2026-12-24; not merged or released)
+Done on `next-0.1.8` (2026-12-24; released in v0.1.7 with the rest, by the owner's choice after testing the build)
+- A window dragged to a monitor with another scale stays there. With "Show window contents while dragging" off, Windows reports the new scale before it moves the window, and winit 0.30 then pushed it back. `src/drag.rs` keeps the position Windows suggests (`22f8978`). Checked with a real mouse drag in both directions between 150% and 100%; not checked with that Windows setting on.
 - A Claude subagent nests under the agent that started it, also when its sidecar appears late (`563059e`, `1b176af`), and child rows sort by the newest activity in their subtree (`3183898`).
 - Claude sessions show effort and reasoning tokens, and an API error no longer changes the model to `<synthetic>` (`a695396`).
 - A Claude worker in `workers.md` with no thread ID is no longer listed as a Codex session (`2f42a9b`, `5153227`).
@@ -221,7 +222,7 @@ v0.1.6 after its release
 - The bootstrap templates in multi-agent-project-starter do not add the label yet. That repository's own agents do it from a local brief; MAX does not depend on it.
 - The update from the published 0.1.5 to 0.1.6: the 0.1.5 updater code found, downloaded and verified the live release, and debug builds passed the swap and the rename.
 
-Open after the 0.1.7 and 0.1.8 work
+Open after v0.1.7
 - A real Claude `waiting` record is untested.
 - The click-through update from a published exe is untested.
 - A full Orchestrator run in a real project is untested.
@@ -253,6 +254,7 @@ Release history
 - v0.1.4 shipped for Windows only on 2026-12-22. It adds the self-update: a startup check, signed releases, and an in-place update from the menu bar. It is the first release with an updater, so older versions must be replaced by hand once.
 - v0.1.5 is for Windows only, 2026-12-22. It shows the Codex sessions that earlier versions missed, uses less CPU, and fixes the workspace list. It is the first release that v0.1.4 can install by itself.
 - v0.1.6 is for Windows only, 2026-12-22. It nests labeled Codex runs under the Claude session that started them, names the exe after its version when an update installs it, and shows the version in the footer.
+- v0.1.7 is for Windows only, 2026-12-24. It shows what needs attention, reads Waiting and Claude limits and errors, nests subagents under the agent that started them, makes the update safer, and fixes a window that could not be dragged between monitors with different scales.
 
 ## Decisions
 - 2026-12-22: Codex nesting uses an explicit label only; MAX never guesses a parent from start times. The older rule stays: a Codex worker listed with a task in the starter's `workers.md` appears under the project's single Orchestrator session. An exe with a release name follows the version after an update; a name the user chose stays.
