@@ -366,7 +366,7 @@ pub fn path_within(cwd: &str, root: &Path) -> bool {
     !root.is_empty() && path_components(Path::new(cwd)).starts_with(&root)
 }
 
-fn path_components(path: &Path) -> Vec<Component<'_>> {
+pub fn path_components(path: &Path) -> Vec<Component<'_>> {
     let mut components = Vec::new();
     for component in path.components() {
         match component {

@@ -1,12 +1,12 @@
 use crate::{
-    claude::{LiveRecord, path_within},
+    claude::{LiveRecord, path_components, path_within},
     model::ProcState,
 };
 use std::{
     collections::{HashMap, HashSet},
     env,
     ffi::{OsStr, OsString},
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     process::Command,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -385,17 +385,7 @@ fn output_task(cwd: &Path, output: &Path, tasks_root: &Path) -> Option<String> {
 }
 
 fn normalize(joined: &Path) -> PathBuf {
-    let mut path = PathBuf::new();
-    for part in joined.components() {
-        match part {
-            Component::ParentDir => {
-                path.pop();
-            }
-            Component::CurDir => {}
-            _ => path.push(part),
-        }
-    }
-    path
+    path_components(joined).into_iter().collect()
 }
 
 pub fn worktree_roots(project_root: &Path) -> HashSet<PathBuf> {
@@ -618,6 +608,13 @@ mod tests {
             output_task(Path::new("/demo"), &output.join("../../away"), tasks),
             None
         );
+        let through = Path::new(".runtime/tasks/TASK-002/../TASK-001/report.md");
+        assert_eq!(
+            output_task(Path::new("/demo"), through, tasks).as_deref(),
+            Some("TASK-001")
+        );
+        let out = Path::new(".runtime/tasks/TASK-001/../../report.md");
+        assert_eq!(output_task(Path::new("/demo"), out, tasks), None);
     }
 
     #[test]
