@@ -264,6 +264,14 @@ impl StarterReader {
             tasks.push(task);
         }
         tasks.extend(workers.into_values());
+        // Claude workers in the table are not Codex sessions unless a thread says otherwise.
+        tasks.retain(|task| {
+            task.thread_id.is_some()
+                || !task
+                    .model
+                    .get(..6)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("claude"))
+        });
         tasks.sort_unstable_by(|a, b| a.task_id.cmp(&b.task_id));
         StarterInfo { roles, tasks }
     }
@@ -436,6 +444,39 @@ mod tests {
         // An area may itself mention a task.
         let workers = parse_workers(&row.replace("scanner", "TASK-020 follow-up"));
         assert_eq!(workers["TASK-021"].area, "TASK-020 follow-up");
+    }
+
+    #[test]
+    fn claude_workers_without_a_thread_are_left_out() {
+        const THREAD: &str = "22222222-2222-4222-8222-222222222222";
+        let root = std::env::temp_dir().join(format!("max-claude-rows-{}", std::process::id()));
+        let dir = root.join(".runtime/tasks/TASK-005");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            root.join(".runtime/workers.md"),
+            format!(
+                "TASK-001 | review | claude sonnet | medium | . | subagent\n\
+                 TASK-002 | review | Claude Opus | medium | . | subagent\n\
+                 TASK-003 | code | gpt | low | . | thread: pending\n\
+                 TASK-004 | code | CLAUDE | low | . | thread: {THREAD}\n\
+                 TASK-005 | code | claude | low | . | subagent\n\
+                 TASK-006 | code | abcdeé | low | . | subagent\n"
+            ),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("events.jsonl"),
+            format!("{{\"type\":\"thread.started\",\"thread_id\":\"{THREAD}\"}}\n"),
+        )
+        .unwrap();
+        let ids: Vec<_> = StarterReader::default()
+            .read(&root)
+            .tasks
+            .into_iter()
+            .map(|task| task.task_id)
+            .collect();
+        assert_eq!(ids, ["TASK-003", "TASK-004", "TASK-005", "TASK-006"]);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
