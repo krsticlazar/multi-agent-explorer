@@ -441,7 +441,6 @@ pub fn section_heading(ui: &mut Ui, icon: Option<&str>, text: &str) {
     ui.add_space(theme::S1);
 }
 
-/// Space above `content` so that it sits centered in a `line` tall first line.
 /// A label and its value. Both sit in rows at least `LINE` tall with items centered, so a
 /// one-line value lines up with its label and a wrapped value keeps the label on its first row.
 pub fn property_row(ui: &mut Ui, label: &str, add_value: impl FnOnce(&mut Ui)) {

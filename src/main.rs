@@ -97,7 +97,7 @@ fn run(folder: Option<PathBuf>, transparent: bool, updated: bool) -> eframe::Res
     )
 }
 
-// Release builds on Windows have no console (windows_subsystem), so --dump prints nothing there; use a debug build.
+// Release builds on Windows have no console (windows_subsystem): --dump output shows only when piped or redirected.
 fn dump(folder: PathBuf) {
     fn field(value: Option<&str>) -> String {
         value.unwrap_or("-").replace(['\t', '\r', '\n'], " ")
