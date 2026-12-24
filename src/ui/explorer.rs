@@ -410,10 +410,12 @@ pub(super) fn session_list(
                             );
                             ui.multiply_opacity(fade);
                         }
+                        let quiet = quiet(status, session.last_activity, now, row.running, forced);
                         session_row(
                             ui,
                             session,
                             status,
+                            quiet.as_deref(),
                             &name,
                             &row,
                             forced,
@@ -486,6 +488,7 @@ fn session_row(
     ui: &mut egui::Ui,
     session: &Session,
     status: Status,
+    quiet: Option<&str>,
     name: &str,
     row: &Row,
     forced: bool,
@@ -550,7 +553,7 @@ fn session_row(
     widgets::status_pill(&mut right, status);
     let metadata = [
         provider_name(session.provider),
-        &row_metadata(session, name, today, utc_offset),
+        &row_metadata(session, name, quiet, today, utc_offset),
     ]
     .into_iter()
     .filter(|part| !part.is_empty())
@@ -686,7 +689,33 @@ fn session_row(
     (clicked, toggle)
 }
 
-fn row_metadata(session: &Session, name: &str, today: i128, utc_offset: Option<i64>) -> String {
+/// What replaces the time of a Running row with no sign of life; a hint, not a status.
+fn quiet(
+    status: Status,
+    last_activity: Option<SystemTime>,
+    now: SystemTime,
+    running_below: usize,
+    forced: bool,
+) -> Option<String> {
+    // Search and filters hide children, so `running_below` would be wrong.
+    if status != Status::Running || running_below > 0 || forced {
+        return None;
+    }
+    let minutes = now.duration_since(last_activity?).ok()?.as_secs() / 60;
+    match minutes {
+        0..10 => None,
+        10..60 => Some(format!("quiet {minutes} min")),
+        _ => Some(format!("quiet {} h", minutes / 60)),
+    }
+}
+
+fn row_metadata(
+    session: &Session,
+    name: &str,
+    quiet: Option<&str>,
+    today: i128,
+    utc_offset: Option<i64>,
+) -> String {
     let role = present(session.role.as_deref()).filter(|role| {
         !name.match_indices(role.trim()).any(|(start, matched)| {
             let before = name[..start].chars().next_back();
@@ -697,11 +726,15 @@ fn row_metadata(session: &Session, name: &str, today: i128, utc_offset: Option<i
     let activity = session
         .last_activity
         .map(|time| formatted_time(time, Some(today), utc_offset));
-    [role, present(session.model.as_deref()), activity.as_deref()]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ")
+    [
+        role,
+        present(session.model.as_deref()),
+        quiet.or(activity.as_deref()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ")
 }
 
 pub(super) fn session_details(
@@ -1442,13 +1475,41 @@ mod tests {
         session.name = None;
         session.last_activity = Some(UNIX_EPOCH);
         assert_eq!(
-            row_metadata(&session, &display_name(&session), 0, Some(3600)),
+            row_metadata(&session, &display_name(&session), None, 0, Some(3600)),
             "gpt-6.2-sol · 01:00:00"
+        );
+        assert_eq!(
+            row_metadata(&session, "x", Some("quiet 23 min"), 0, Some(3600)),
+            "Backend · gpt-6.2-sol · quiet 23 min"
         );
         session.model = Some(" ".into());
         session.last_activity = None;
-        assert_eq!(row_metadata(&session, "Backendless", 0, None), "Backend");
-        assert_eq!(row_metadata(&session, "Backend", 0, None), "");
+        assert_eq!(
+            row_metadata(&session, "Backendless", None, 0, None),
+            "Backend"
+        );
+        assert_eq!(row_metadata(&session, "Backend", None, 0, None), "");
+    }
+
+    #[test]
+    fn only_a_silent_running_session_without_running_children_reads_quiet() {
+        let now = UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let after = |minutes: u64| Some(now - Duration::from_secs(minutes * 60));
+        let running = |at, below, forced| quiet(Status::Running, at, now, below, forced);
+        for (minutes, wanted) in [
+            (9, None),
+            (10, Some("quiet 10 min")),
+            (59, Some("quiet 59 min")),
+            (60, Some("quiet 1 h")),
+            (179, Some("quiet 2 h")),
+        ] {
+            assert_eq!(running(after(minutes), 0, false).as_deref(), wanted);
+        }
+        assert_eq!(running(after(30), 1, false), None);
+        assert_eq!(running(after(30), 0, true), None);
+        assert_eq!(running(None, 0, false), None);
+        assert_eq!(running(Some(now + Duration::from_secs(60)), 0, false), None);
+        assert_eq!(quiet(Status::Idle, after(30), now, 0, false), None);
     }
 
     #[test]

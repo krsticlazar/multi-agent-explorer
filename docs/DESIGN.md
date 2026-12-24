@@ -215,6 +215,9 @@ tree built from visible rows, selection kept by provider and ID.
 - Rows are 44 pt: the name (top-level sessions in Inter SemiBold primary,
   subagents in Regular primary) and the status pill on the first line, then
   provider, role, model and last activity in Small secondary text.
+- A Running row silent for 10 minutes or more, with no Running session below
+  it, reads `quiet 23 min` (from 60 minutes `quiet 3 h`) in place of the time,
+  except under a search or filter. It is a hint, not a status.
 - Hierarchy: rows start 4 pt from the row edge and children indent 16 pt per
   level (up to four levels). Each child draws a tree guide: a 1 pt vertical
   hairline descending from its parent's chevron and a rounded elbow into its
