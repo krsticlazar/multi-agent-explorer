@@ -187,7 +187,14 @@ Animations never delay an action: clicks act on the frame they arrive.
   speaks only when the data cannot be trusted, with `Refresh error` or `Stale`
   on the right and `Incomplete scan` with the source under the path.
 - Below it the tabs (segmented control, sliding indicator) and the count
-  strip: total sessions plus Running, Idle and Completed with lamps.
+  strip: total sessions plus Running, Idle and Completed with lamps. When any
+  session needs attention, a small button with an amber lamp follows:
+  `N need attention` (`1 needs attention`), hidden at zero. It counts sessions
+  that are Waiting, Question, Blocked, Partial, Rate Limited, Failed or
+  Interrupted and were active in the last 24 hours. A click opens Sessions and
+  filters the list to them; the button then tints like an active filter, and a
+  second click or `Clear filters` shows everything again. In a narrow window
+  the strip first drops the status names, then the attention words.
 - Sessions: two glass panels with an 12 pt gap, the list at 676 pt, its
   widest realistic row, giving way down to 456 pt so that details keep at least
   280 pt. Overview: one scrolling column of glass cards
@@ -217,7 +224,9 @@ tree built from visible rows, selection kept by provider and ID.
 - A collapsed parent shows a Small tertiary count of everything hidden below
   it ("10 subagents", "1 subagent") just left of its status pill. If any
   hidden session is Running it also shows a static Running lamp and
-  "1 running" in the Running color. Nothing else changes color.
+  "1 running" in the Running color. If any needs attention it shows an amber
+  lamp and "N need attention" too, or only the number with the words as a
+  tooltip when the name would get less than 200 pt.
 - All groups start collapsed, so the list shows only top-level sessions. A
   secondary button right of the search field reads `Expand all` (chevron-down
   icon) or `Collapse all` (chevron-right icon), depending on whether any group
