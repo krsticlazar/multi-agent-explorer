@@ -194,7 +194,8 @@ Animations never delay an action: clicks act on the frame they arrive.
   session needs attention, a small button with an amber lamp follows:
   `N need attention` (`1 needs attention`), hidden at zero. It counts sessions
   that are Waiting, Question, Blocked, Partial, Rate Limited, Failed or
-  Interrupted and were active in the last 24 hours. A click opens Sessions and
+  Interrupted and were active in the last 24 hours. A Claude subagent that
+  was stopped on purpose (status Interrupted) is left out. A click opens Sessions and
   filters the list to them; the button then tints like an active filter, and a
   second click or `Clear filters` shows everything again. In a narrow window
   the strip first drops the status names, then the attention words.

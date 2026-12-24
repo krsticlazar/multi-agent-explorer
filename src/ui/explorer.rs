@@ -11,7 +11,7 @@ use eframe::egui::{self, Align, Label, Layout, Margin, RichText, ScrollArea};
 
 use crate::{
     localtime::{self, formatted_time},
-    model::{Provider, Session, Status, Tokens},
+    model::{Provider, Session, Status, Tokens, TurnState},
     status::display_status,
 };
 
@@ -23,6 +23,13 @@ type Selection = (Provider, String);
 /// Whether the session waits for the user: a status that needs a look, active in the last 24 hours.
 pub(super) fn needs_attention(session: &Session, now: SystemTime) -> bool {
     const RECENT: Duration = Duration::from_secs(24 * 60 * 60);
+    // A lead stops its workers on purpose, so nobody has to act.
+    if session.provider == Provider::Claude
+        && session.parent_id.is_some()
+        && session.turn_state == TurnState::Interrupted
+    {
+        return false;
+    }
     matches!(
         display_status(session),
         Status::Waiting
@@ -1094,6 +1101,23 @@ mod tests {
             with(ProcState::Unknown, TurnState::Unknown, None),
         ] {
             assert!(!needs_attention(&unwanted, now), "{unwanted:?}");
+        }
+        // Only a stopped Claude subagent is left out; its pill still reads Interrupted.
+        let stopped = (ProcState::Alive, TurnState::Interrupted);
+        let died = (ProcState::Dead, TurnState::InProgress);
+        for (provider, parent, (proc_state, turn_state), wanted) in [
+            (Provider::Claude, Some("lead"), stopped, false),
+            (Provider::Claude, Some("lead"), died, true),
+            (Provider::Claude, None, stopped, true),
+            (Provider::Codex, None, stopped, true),
+            (Provider::Codex, Some("lead"), stopped, true),
+        ] {
+            let session = Session {
+                provider,
+                parent_id: parent.map(Into::into),
+                ..with(proc_state, turn_state, None)
+            };
+            assert_eq!(needs_attention(&session, now), wanted, "{session:?}");
         }
         let day = 24 * 60 * 60;
         let mut session = task(TaskState::Failed);
