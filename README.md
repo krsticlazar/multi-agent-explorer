@@ -44,7 +44,7 @@ MAX opens on a list of your project folders. Click one to open it, or choose **O
 ![Illustration of the MAX workspace list](docs/images/workspaces.png)
 
 - **File > New window** (Ctrl+Shift+N) opens a second window, for example to watch two projects side by side.
-- **F5** refreshes the open workspace.
+- **F5** refreshes the open workspace and keeps your selection, search, filters, open groups and tab.
 - `max <folder>` opens a folder straight from a terminal.
 
 The list is a plain text file outside your projects: `%APPDATA%\max\workspaces.txt` on Windows.

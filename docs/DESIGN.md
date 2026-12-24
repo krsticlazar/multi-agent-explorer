@@ -182,7 +182,9 @@ Animations never delay an action: clicks act on the frame they arrive.
 
 - The File menu holds New window, Open folder..., Open recent, Refresh
   workspace (F5), Close workspace and Exit, on a slim bar over the backdrop.
-  Open recent scrolls when it is taller than the window.
+  Open recent scrolls when it is taller than the window. A refresh keeps the
+  selected session, search, filters, open groups and tab; another workspace
+  starts clean.
 - The header sits on the backdrop: the project name (Title), its full path
   (Monospace, tertiary). There is no clock and no "live" sign: the header
   speaks only when the data cannot be trusted, with `Refresh error` or `Stale`

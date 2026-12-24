@@ -202,6 +202,7 @@ Done on `next-0.1.8` (2026-12-24; not merged or released)
 - Cleanup: windows-sys for the local time offset (`5f0ddb8`), one path normalization (`ee775b0`), stale comments (`584c1bd`).
 - Third-party GitHub Actions are pinned to commit IDs (`61b229c`). The pinned workflows have not run, because Actions is locked.
 - Audit of the whole project, fixes: a subagent that its lead continues after a hand-back reads Running again instead of Completed (`ccb177c`, `e81c680`); links start Explorer by its full path, so an `explorer.exe` next to MAX cannot run (`3f7401f`); a held F5 or Ctrl+Shift+N acts once (`b836fdd`); tests no longer read the real workspace list (`a830db0`); 16 unused icon names are gone (`aedd842`).
+- F5 and File > Refresh workspace keep the selected session, the search, the filters, the open groups and the Sessions/Overview tab; the scan, the data and the errors still start fresh, and another workspace starts clean (`075de46`).
 
 Planner choices, the owner has not been asked (how to undo each):
 - Which statuses need attention, and the 24 hours, from 0.1.7 (edit `needs_attention` in `src/ui/explorer.rs`).
@@ -225,7 +226,6 @@ Open after the 0.1.7 and 0.1.8 work
 - The click-through update from a published exe is untested.
 - A full Orchestrator run in a real project is untested.
 - How Codex Desktop lists a labeled run is not checked.
-- F5 starts the dashboard anew, so the selection, search, filters, open groups and the Overview tab are lost. Keeping them is an idea from the audit, not planned.
 - Windows screen readers see no controls: eframe is built without its `accesskit` feature.
 - A `(missing)` folder that comes back is noticed only when the list changes, a workspace is closed or MAX restarts. File > Open recent opens it at once.
 - Opening a folder that is not listed while a project is open saves the list, which still resolves the open project's path on the UI thread, so it can block when that is an unreachable network folder.
