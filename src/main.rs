@@ -81,18 +81,18 @@ fn run(folder: Option<PathBuf>, transparent: bool, updated: bool) -> eframe::Res
             let glass = transparent && window_vibrancy::apply_mica(cc, Some(true)).is_ok();
             #[cfg(not(windows))]
             let glass = false;
+            #[cfg_attr(not(windows), allow(unused_mut))]
+            let mut launcher = ui::Launcher::new(&cc.egui_ctx, folder, glass, !updated);
+            // The window is still hidden here, and a first frame that crashes must not count.
             #[cfg(windows)]
-            if updated {
-                update::windows::confirm_started();
-            } else {
-                update::windows::remove_old_exe();
+            {
+                launcher.after_first_frame = Some(if updated {
+                    update::windows::confirm_started
+                } else {
+                    update::windows::remove_old_exe
+                });
             }
-            Ok(Box::new(ui::Launcher::new(
-                &cc.egui_ctx,
-                folder,
-                glass,
-                !updated,
-            )))
+            Ok(Box::new(launcher))
         }),
     )
 }

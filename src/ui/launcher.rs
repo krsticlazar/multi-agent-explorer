@@ -35,6 +35,10 @@ pub struct Launcher {
     /// OS backdrop (Mica) shows through the translucent canvas.
     glass: bool,
     update: Updater,
+    /// What `main` wants done once, after the first frame was painted; `None` in tests.
+    pub after_first_frame: Option<fn()>,
+    /// The frame number of the first `ui` call.
+    first_frame: Option<u64>,
 }
 
 impl Launcher {
@@ -71,6 +75,8 @@ impl Launcher {
             icon,
             glass,
             update: Updater::new(ctx, check_updates),
+            after_first_frame: None,
+            first_frame: None,
         };
         launcher.check_folders();
         if let Some(folder) = folder {
@@ -453,6 +459,15 @@ impl eframe::App for Launcher {
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // eframe paints a frame after `ui` returns, so a higher frame number means it is on screen.
+        // A pass number would not do: a discarded pass repeats `logic` before anything is painted.
+        if self
+            .first_frame
+            .is_some_and(|first| ctx.cumulative_frame_nr() > first)
+            && let Some(confirm) = self.after_first_frame.take()
+        {
+            confirm();
+        }
         self.update.poll(ctx);
         if let Some(app) = &mut self.open {
             eframe::App::logic(app, ctx, frame);
@@ -465,6 +480,11 @@ impl eframe::App for Launcher {
             None => "Multi-Agent Explorer".to_owned(),
         };
         let ctx = ui.ctx().clone();
+        if self.first_frame.is_none() {
+            self.first_frame = Some(ctx.cumulative_frame_nr());
+            // `logic` must run again soon, also without any input.
+            ctx.request_repaint();
+        }
         widgets::paint_backdrop(
             &ctx.layer_painter(egui::LayerId::background()),
             ctx.content_rect(),
@@ -1067,6 +1087,35 @@ mod tests {
                 .is_some_and(|(focus, entry)| window.contains_rect(focus) && focus.contains(entry))
         });
         assert!(reached);
+    }
+
+    #[test]
+    fn the_start_is_confirmed_once_after_the_first_painted_frame() {
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+        static CONFIRMED: AtomicUsize = AtomicUsize::new(0);
+        let ctx = egui::Context::default();
+        let mut launcher = Launcher::new(&ctx, None, false, false);
+        launcher.after_first_frame = Some(|| {
+            CONFIRMED.fetch_add(1, Relaxed);
+        });
+        let mut app_frame = eframe::Frame::_new_kittest();
+        // The first frame as eframe runs it, with a second pass before anything is painted.
+        let mut passes = 0;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            eframe::App::logic(&mut launcher, ui.ctx(), &mut app_frame);
+            eframe::App::ui(&mut launcher, ui, &mut app_frame);
+            passes += 1;
+            ui.ctx().request_discard("a second pass");
+        });
+        output.textures_delta.clear();
+        assert_eq!((passes, CONFIRMED.load(Relaxed)), (2, 0));
+        // `logic` alone, as for a window that was minimized right away.
+        for _ in 0..2 {
+            let _ = ctx.run_logic(&egui::RawInput::default(), |ctx| {
+                eframe::App::logic(&mut launcher, ctx, &mut app_frame)
+            });
+            assert_eq!(CONFIRMED.load(Relaxed), 1);
+        }
     }
 
     #[test]

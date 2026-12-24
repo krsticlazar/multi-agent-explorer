@@ -4,7 +4,7 @@
 //! Contract (keep signatures stable):
 //! - File names next to the exe: `<file name>.update-new` (staging) and `<file name>.update-old`.
 //! - The relaunched process gets `--updated` (plus the workspace folder, if any) and writes one
-//!   line `max-update-started` to stdout once its window exists.
+//!   line `max-update-started` to stdout once it has painted its first frame.
 
 use std::{
     fs,
@@ -299,7 +299,7 @@ fn path_key(path: &Path) -> String {
 
 /// Called first in `main` for a GUI start. Err(message) when an update of this exe is in progress
 /// and this new instance must not start. Otherwise removes a leftover download of this exe, but not
-/// `<exe>.update-old`: until a window has opened, it may be the only version that works.
+/// `<exe>.update-old`: until a window has painted, it may be the only version that works.
 pub fn startup(updated: bool) -> Result<(), String> {
     if updated {
         return Ok(()); // the old process still holds the lock; it is waiting for this start
@@ -321,8 +321,8 @@ fn startup_at(exe: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Called once the window exists, only in a normal start: this version works, so a `.update-old`
-/// left by an earlier update can go. One attempt; the next start tries again.
+/// Called after the first painted frame, only in a normal start: this version works, so a
+/// `.update-old` left by an earlier update can go. One attempt; the next start tries again.
 pub fn remove_old_exe() {
     if let Ok(exe) = super::current_exe() {
         remove_old(&exe);
@@ -350,9 +350,9 @@ fn remove_leftovers(exe: &Path) -> bool {
         })
 }
 
-/// Called once the window exists, only in a process started with `--updated`: confirms the start
-/// to the old process, then, on a short-lived thread and once it can, removes the old exe and gives
-/// an exe with a release file name the name of this version.
+/// Called after the first painted frame, only in a process started with `--updated`: confirms the
+/// start to the old process, then, on a short-lived thread and once it can, removes the old exe and
+/// gives an exe with a release file name the name of this version.
 pub fn confirm_started() {
     let mut out = std::io::stdout();
     let _ = writeln!(out, "{STARTED_LINE}");
