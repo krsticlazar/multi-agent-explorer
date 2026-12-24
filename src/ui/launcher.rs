@@ -150,16 +150,7 @@ impl Launcher {
                 if ui.button("Open folder...").clicked() {
                     self.pick(true);
                 }
-                ui.menu_button("Open recent", |ui| {
-                    if self.workspaces.is_empty() {
-                        ui.label(RichText::new("No workspaces").weak());
-                    }
-                    for folder in self.workspaces.clone() {
-                        if ui.button(folder.to_string_lossy()).clicked() {
-                            self.open(folder);
-                        }
-                    }
-                });
+                ui.menu_button("Open recent", |ui| self.recent(ui));
                 if ui
                     .add_enabled(
                         self.open.is_some(),
@@ -184,6 +175,29 @@ impl Launcher {
                 self.update.indicator(ui)
             });
         });
+    }
+
+    /// The entries of File > Open recent. A submenu does not scroll by itself.
+    fn recent(&mut self, ui: &mut egui::Ui) {
+        if self.workspaces.is_empty() {
+            ui.label(RichText::new("No workspaces").weak());
+        }
+        // Room for the menu's own margins, so that the last entry stays in the window.
+        let height = ui.ctx().content_rect().height() - 2.0 * theme::S6;
+        ui.spacing_mut().scroll.dormant_handle_opacity = 0.35;
+        egui::ScrollArea::vertical()
+            .max_height(height)
+            .show(ui, |ui| {
+                for folder in self.workspaces.clone() {
+                    let button = ui.button(folder.to_string_lossy());
+                    if button.gained_focus() {
+                        button.scroll_to_me(None);
+                    }
+                    if button.clicked() {
+                        self.open(folder);
+                    }
+                }
+            });
     }
 
     fn list(&mut self, ui: &mut egui::Ui) {
@@ -762,11 +776,13 @@ mod tests {
         }
     }
 
-    /// Where a text containing `needle` was painted, and in how many lines.
+    /// Where a text containing `needle` was painted, and in how many lines. The topmost one:
+    /// a menu lies over the start page.
     fn painted(output: &egui::FullOutput, needle: &str) -> Option<(egui::Rect, usize)> {
         output
             .shapes
             .iter()
+            .rev()
             .find_map(|clipped| match &clipped.shape {
                 egui::Shape::Text(text) if text.galley.job.text.contains(needle) => Some((
                     text.galley.rect.translate(text.pos.to_vec2()),
@@ -796,20 +812,20 @@ mod tests {
         );
     }
 
-    /// A few frames of the window with no workspace open (menu bar and start page), with `event` in the first, so that scrolling settles.
+    /// A few frames of the window with no workspace open (menu bar and start page), with `events` in the first, so that scrolling settles.
     fn settle(
         ctx: &egui::Context,
         launcher: &mut Launcher,
         window: egui::Rect,
-        event: egui::Event,
+        events: Vec<egui::Event>,
     ) -> egui::FullOutput {
-        let mut event = Some(event);
+        let mut events = Some(events);
         let mut app_frame = eframe::Frame::_new_kittest();
         let mut frame = || {
             let input = egui::RawInput {
                 screen_rect: Some(window),
                 time: Some(ctx.input(|input| input.time) + 0.1),
-                events: event.take().into_iter().collect(),
+                events: events.take().unwrap_or_default(),
                 ..Default::default()
             };
             let mut output = ctx.run_ui(input, |ui| eframe::App::ui(launcher, ui, &mut app_frame));
@@ -859,9 +875,15 @@ mod tests {
         ] {
             let (ctx, mut launcher, window) = start_page(width, height, rows);
             launcher.error = error;
-            let _ = settle(&ctx, &mut launcher, window, egui::Event::PointerGone);
-            let mut press =
-                |modifiers| settle(&ctx, &mut launcher, window, key(egui::Key::Tab, modifiers));
+            let _ = settle(&ctx, &mut launcher, window, vec![egui::Event::PointerGone]);
+            let mut press = |modifiers| {
+                settle(
+                    &ctx,
+                    &mut launcher,
+                    window,
+                    vec![key(egui::Key::Tab, modifiers)],
+                )
+            };
             for name in ["Add folder...", "Open folder..."] {
                 let output = press(egui::Modifiers::SHIFT);
                 let (text, _) = painted(&output, name).unwrap();
@@ -885,10 +907,10 @@ mod tests {
         let (ctx, mut launcher, window) = start_page(453.0, 267.0, 40);
         // A long error pushes the card below the window.
         launcher.error = Some(format!("Not a folder: C:\\{}", "long-name\\".repeat(60)));
-        let _ = settle(&ctx, &mut launcher, window, egui::Event::PointerGone);
+        let _ = settle(&ctx, &mut launcher, window, vec![egui::Event::PointerGone]);
         for _ in 0..2 {
             let tab = key(egui::Key::Tab, egui::Modifiers::NONE);
-            let _ = settle(&ctx, &mut launcher, window, tab);
+            let _ = settle(&ctx, &mut launcher, window, vec![tab]);
         }
         let in_row = focused(&ctx);
         assert!(in_row.height() == 24.0, "not in a row: {in_row:?}");
@@ -905,7 +927,7 @@ mod tests {
             let (ctx, mut launcher, window) = start_page(width, height, 40);
             // Over the title, outside the rows.
             let pointer = egui::Event::PointerMoved(egui::pos2(width / 2.0, 60.0));
-            let before = settle(&ctx, &mut launcher, window, pointer);
+            let before = settle(&ctx, &mut launcher, window, vec![pointer]);
             let wheel = egui::Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
                 delta: egui::vec2(0.0, -1000.0),
@@ -913,7 +935,7 @@ mod tests {
                 source: egui::MouseWheelSource::Unknown,
                 modifiers: egui::Modifiers::NONE,
             };
-            let after = settle(&ctx, &mut launcher, window, wheel);
+            let after = settle(&ctx, &mut launcher, window, vec![wheel]);
             let title = |output| painted(output, "Workspaces").map(|(rect, _)| rect.top());
             assert_eq!(title(&after) != title(&before), scrolls, "{width}x{height}");
             let (button, _) = painted(&after, "Add folder...").unwrap();
@@ -924,6 +946,86 @@ mod tests {
             });
             assert!(rows.unwrap().clip_rect.height() >= MIN_ROWS_HEIGHT - 0.5);
         }
+    }
+
+    fn click(at: egui::Pos2) -> Vec<egui::Event> {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        vec![egui::Event::PointerMoved(at), button(true), button(false)]
+    }
+
+    #[test]
+    fn open_recent_scrolls_to_the_last_entry() {
+        let (ctx, mut launcher, window) = start_page(680.0, 400.0, 40);
+        // Longer than the other entries, to show that the menu is as wide as its longest one.
+        let long = format!("C:\\{}last", "long-name\\".repeat(7));
+        launcher.workspaces[39] = long.clone().into();
+        let mut send = |events: Vec<egui::Event>| settle(&ctx, &mut launcher, window, events);
+        let center = |output: &egui::FullOutput, text| painted(output, text).unwrap().0.center();
+        let output = send(vec![egui::Event::PointerGone]);
+        let output = send(click(center(&output, "File")));
+        let output = send(click(center(&output, "Open recent")));
+        let first = center(&output, "project-5");
+        send(vec![egui::Event::PointerMoved(first)]);
+        let output = send(vec![egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -5000.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        let (last, lines) = output
+            .shapes
+            .iter()
+            .rev()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.job.text == long => {
+                    let rect = text.galley.rect.translate(text.pos.to_vec2());
+                    assert!(clipped.clip_rect.contains_rect(rect), "clipped: {rect:?}");
+                    // The menu uses the window height, not the 64 pt a scroll area may fall to.
+                    assert!(clipped.clip_rect.height() > 300.0, "a squeezed menu");
+                    Some((rect, text.galley.rows.len()))
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert!(window.contains_rect(last) && lines == 1, "{lines} {last:?}");
+        send(click(last.center()));
+        // The click opened it (not a folder, so it says so) and closed the menu.
+        let output = send(Vec::new());
+        assert!(painted(&output, "Open recent").is_none());
+        assert!(launcher.error.unwrap().ends_with("last"));
+    }
+
+    #[test]
+    fn tab_reaches_the_last_entry_of_open_recent() {
+        let (ctx, mut launcher, window) = start_page(680.0, 400.0, 40);
+        let mut send = |events: Vec<egui::Event>| settle(&ctx, &mut launcher, window, events);
+        let center = |output: &egui::FullOutput, text| painted(output, text).unwrap().0.center();
+        let output = send(vec![egui::Event::PointerGone]);
+        let output = send(click(center(&output, "File")));
+        send(click(center(&output, "Open recent")));
+        let tab = || vec![key(egui::Key::Tab, egui::Modifiers::NONE)];
+        ctx.memory_mut(|memory| {
+            if let Some(id) = memory.focused() {
+                memory.surrender_focus(id);
+            }
+        });
+        // Each Tab goes one widget on; the last entry must show up under the focus.
+        let reached = (0..60).any(|_| {
+            let output = send(tab());
+            let id = ctx.memory(|memory| memory.focused());
+            let focus = id.and_then(|id| ctx.read_response(id)).map(|r| r.rect);
+            let entry = painted(&output, "project-39").map(|(rect, _)| rect.center());
+            focus
+                .zip(entry)
+                .is_some_and(|(focus, entry)| window.contains_rect(focus) && focus.contains(entry))
+        });
+        assert!(reached);
     }
 
     #[test]
