@@ -191,19 +191,39 @@ Done on `launcher-scroll-0.1.7` (2026-12-24, fixes and small features; not merge
 - "N need attention" in the header filters the list; collapsed parents show the same count (`6d58f30`, `88a4d55`, design text `c9ff9dc`). It covers Waiting, Question, Blocked, Partial, Rate Limited, Failed and Interrupted with activity in the last 24 hours; `needs_attention` in `src/ui/explorer.rs` holds both rules.
 - Start page: a long error wraps, a very low window scrolls as a whole, File > Open recent scrolls, and folders are checked in the background, because an unreachable network path blocked the window for 21 seconds (`8f7ee29`, `edd77d8`, `31204d3`, `bb52fdd`, `b9ca01a`).
 
-Open after v0.1.6
-- Tested live with ten parallel labeled runs (all nested, each status matched the end time Codex recorded) and earlier with a run that had its own subagent. Not tested yet: a full Orchestrator run in a real project.
-- The bootstrap templates in multi-agent-project-starter do not add the label yet. That repository's own agents do it from a local brief; MAX does not depend on it.
-- How Codex Desktop lists a labeled run is not checked.
-- The update from the published 0.1.5 to 0.1.6: the 0.1.5 updater code found, downloaded and verified the live release, and debug builds passed the swap and the rename. The click-through in the published exe was not completed.
+Done on `next-0.1.8` (2026-12-24; not merged or released)
+- A Claude subagent nests under the agent that started it, also when its sidecar appears late (`563059e`, `1b176af`), and child rows sort by the newest activity in their subtree (`3183898`).
+- Claude sessions show effort and reasoning tokens, and an API error no longer changes the model to `<synthetic>` (`a695396`).
+- A Claude worker in `workers.md` with no thread ID is no longer listed as a Codex session (`2f42a9b`, `5153227`).
+- Attention: a stopped Claude subagent is left out (`92876fe`), a click on the count clears the search and other filters (`60b2125`), and the window title carries the count (`dc6b7f3`).
+- A silent Running session reads "quiet N min" (`03df653`, `bcaeb1b`).
+- The parent session in the details is a link (`a462db7`).
+- A saved folder opens without being checked on the UI thread; the scan reports an unreadable one (`b83ae7b`).
+- Cleanup: windows-sys for the local time offset (`5f0ddb8`), one path normalization (`ee775b0`), stale comments (`584c1bd`).
+- Third-party GitHub Actions are pinned to commit IDs (`61b229c`). The pinned workflows have not run, because Actions is locked.
 
-Open after the 0.1.7 work
-- Pin the third-party GitHub Actions in `.github/workflows/release.yml` to commit IDs before Actions is used again.
-- Ideas for 0.1.8: a "quiet N min" marker on sessions, and the attention count in the window title.
+Planner choices on `next-0.1.8` (the owner has not been asked); each can be reverted by its commit:
+- Subagents stopped on purpose leave the attention count, Claude only (`92876fe`).
+- "quiet" appears after 10 minutes (`03df653`).
+- Children sort by subtree activity (`3183898`).
+- Clicking "N need attention" clears the search and other filters (`60b2125`).
+- An opened saved folder that is gone shows its error in the dashboard (`b83ae7b`).
+
+Considered and rejected for now: a `codex resume` command, a faster first scan, `accesskit`, the chevron as a Tab stop, the `report.md` path in details, a non-optional download total, marking an unfinished subagent Interrupted by age, tests as a separate task, rechecking `(missing)` folders on a timer, arrow keys in the list, cost estimates, history charts and notifications.
+
+Open after v0.1.6
+- Tested live with ten parallel labeled runs (all nested, each status matched the end time Codex recorded) and earlier with a run that had its own subagent.
+- The bootstrap templates in multi-agent-project-starter do not add the label yet. That repository's own agents do it from a local brief; MAX does not depend on it.
+- The update from the published 0.1.5 to 0.1.6: the 0.1.5 updater code found, downloaded and verified the live release, and debug builds passed the swap and the rename.
+
+Open after the 0.1.7 and 0.1.8 work
+- A real Claude `waiting` record is untested.
+- The click-through update from a published exe is untested.
+- A full Orchestrator run in a real project is untested.
+- How Codex Desktop lists a labeled run is not checked.
 - Windows screen readers see no controls: eframe is built without its `accesskit` feature.
-- Claude writes API error rows with the model `<synthetic>`, and MAX shows that name until the next normal reply.
-- Opening a folder still checks it on the UI thread, so a click on an unreachable network path can block the window.
-- A `(missing)` folder that comes back is noticed when the list changes, a workspace is closed or MAX restarts. File > Open recent opens it at once.
+- A `(missing)` folder that comes back is noticed only when the list changes, a workspace is closed or MAX restarts. File > Open recent opens it at once.
+- Opening a folder that is not listed while a project is open saves the list, which still resolves the open project's path on the UI thread, so it can block when that is an unreachable network folder.
 
 Accepted limitations
 - A labeled run is listed only if its working folder is inside the open project, like every other session.
