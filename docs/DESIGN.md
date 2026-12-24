@@ -182,6 +182,7 @@ Animations never delay an action: clicks act on the frame they arrive.
 
 - The File menu holds New window, Open folder..., Open recent, Refresh
   workspace (F5), Close workspace and Exit, on a slim bar over the backdrop.
+  Open recent scrolls when it is taller than the window.
 - The header sits on the backdrop: the project name (Title), its full path
   (Monospace, tertiary). There is no clock and no "live" sign: the header
   speaks only when the data cannot be trusted, with `Refresh error` or `Stale`
@@ -287,13 +288,15 @@ With no folder open, MAX shows a centered 600 pt column: the app icon, the
 title `Workspaces` and one line of secondary text, then a glass card with a
 52 pt row per folder: folder icon, name (Inter SemiBold) over its full path
 (Monospace, tertiary), and a quiet `Remove` ghost button on the right. A
-missing folder reads `(missing)` and cannot be opened. Hovered rows fade in
+missing folder reads `(missing)` and cannot be opened; folders are checked in
+the background, and a row looks normal until its answer. Hovered rows fade in
 `ROW_HOVER`; the whole row opens the folder. Below sit the primary **Open folder...** and
 the secondary **Add folder...**, then the list file path in Small tertiary
 text. When the list is longer than the window, only the rows inside the card
 scroll: the title, the buttons and the path stay in place, and a thin scroll
-bar shows without hovering. With no workspaces, the card is replaced by an
-empty state.
+bar shows without hovering. A window too low to give the rows 80 pt scrolls
+the whole page instead. A long error above the card wraps. With no
+workspaces, the card is replaced by an empty state.
 
 ## Glass levels
 
