@@ -13,6 +13,10 @@ const NEW_WINDOW: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
     egui::Key::N,
 );
 
+/// The rows area never gets lower than this: one row and half of the next, so it reads as a
+/// list. A window too low for that scrolls the whole start page.
+const MIN_ROWS_HEIGHT: f32 = 80.0;
+
 /// Top-level window: a File menu, the saved workspace list, and at most one open dashboard.
 /// Closing a dashboard drops its `App`, which ends its scanner thread on the next send.
 pub struct Launcher {
@@ -183,15 +187,21 @@ impl Launcher {
     }
 
     fn list(&mut self, ui: &mut egui::Ui) {
-        // A centered 600 pt column reads as a start page, not a stretched form.
-        let width = ui.available_width().min(600.0);
-        ui.add_space(theme::S6);
-        ui.vertical_centered(|ui| {
-            ui.set_max_width(width);
-            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                self.column(ui);
+        ui.spacing_mut().scroll.dormant_handle_opacity = 0.35;
+        egui::ScrollArea::vertical()
+            .id_salt("start_scroll")
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                // A centered 600 pt column reads as a start page, not a stretched form.
+                let width = ui.available_width().min(600.0);
+                ui.add_space(theme::S6);
+                ui.vertical_centered(|ui| {
+                    ui.set_max_width(width);
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                        self.column(ui);
+                    });
+                });
             });
-        });
     }
 
     fn column(&mut self, ui: &mut egui::Ui) {
@@ -243,34 +253,49 @@ impl Launcher {
                 + theme::CONTROL_HEIGHT
                 + ui.text_style_height(&egui::TextStyle::Small)
                 + 3.0 * ui.spacing().item_spacing.y;
-            widgets::glass(ui, egui::Margin::same(theme::M2), |ui| {
+            let mut focused_row = false;
+            let card = widgets::glass(ui, egui::Margin::same(theme::M2), |ui| {
                 // Show the bar without hovering, as the sign that there are more rows.
                 ui.spacing_mut().scroll.dormant_handle_opacity = 0.35;
                 egui::ScrollArea::vertical()
                     .id_salt("workspaces_scroll")
                     .auto_shrink([false, true])
                     .max_height(ui.available_height() - f32::from(theme::M2) - below)
+                    .min_scrolled_height(MIN_ROWS_HEIGHT)
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         for (index, folder) in self.workspaces.clone().into_iter().enumerate() {
                             match workspace_row(ui, &folder) {
                                 Some(RowAction::Open) => self.open(folder),
                                 Some(RowAction::Remove) => remove = Some(index),
+                                Some(RowAction::Focus) => focused_row = true,
                                 None => {}
                             }
                         }
                     });
             });
+            // The rows scroll to the focused row; this brings the card itself into view.
+            if focused_row {
+                card.response.scroll_to_me(None);
+            }
         }
         if let Some(index) = remove {
             self.save(self.workspaces[index].clone(), false);
         }
         ui.add_space(theme::S6);
         ui.horizontal(|ui| {
-            if widgets::primary_button(ui, Some(icons::FOLDER_OPEN), "Open folder...").clicked() {
+            let open = widgets::primary_button(ui, Some(icons::FOLDER_OPEN), "Open folder...");
+            let add = widgets::button(ui, Some(icons::FOLDER_PLUS), "Add folder...");
+            // Tab can reach a button that is scrolled out of view.
+            for button in [&open, &add] {
+                if button.gained_focus() {
+                    button.scroll_to_me(None);
+                }
+            }
+            if open.clicked() {
                 self.pick(true);
             }
-            if widgets::button(ui, Some(icons::FOLDER_PLUS), "Add folder...").clicked() {
+            if add.clicked() {
                 self.pick(false);
             }
         });
@@ -285,6 +310,7 @@ impl Launcher {
 enum RowAction {
     Open,
     Remove,
+    Focus,
 }
 
 /// One workspace: folder name over its full path. The row opens it; Remove sits on the right.
@@ -347,13 +373,16 @@ fn workspace_row(ui: &mut egui::Ui, folder: &Path) -> Option<RowAction> {
     );
     let remove = widgets::ghost_button(&mut remove_ui, Some(icons::TRASH), "Remove");
     // Tab can reach a row that is scrolled out of view.
-    if response.gained_focus() || remove.gained_focus() {
+    let focused = response.gained_focus() || remove.gained_focus();
+    if focused {
         ui.scroll_to_rect(rect, None);
     }
     if remove.clicked() {
         Some(RowAction::Remove)
     } else if open {
         Some(RowAction::Open)
+    } else if focused {
+        Some(RowAction::Focus)
     } else {
         None
     }
@@ -765,6 +794,136 @@ mod tests {
             lines > 1 && window.x_range().contains(rect.right()),
             "{lines} {rect:?}"
         );
+    }
+
+    /// A few frames of the window with no workspace open (menu bar and start page), with `event` in the first, so that scrolling settles.
+    fn settle(
+        ctx: &egui::Context,
+        launcher: &mut Launcher,
+        window: egui::Rect,
+        event: egui::Event,
+    ) -> egui::FullOutput {
+        let mut event = Some(event);
+        let mut app_frame = eframe::Frame::_new_kittest();
+        let mut frame = || {
+            let input = egui::RawInput {
+                screen_rect: Some(window),
+                time: Some(ctx.input(|input| input.time) + 0.1),
+                events: event.take().into_iter().collect(),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| eframe::App::ui(launcher, ui, &mut app_frame));
+            output.textures_delta.clear();
+            output
+        };
+        for _ in 0..11 {
+            frame();
+        }
+        frame()
+    }
+
+    fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    fn start_page(width: f32, height: f32, rows: usize) -> (egui::Context, Launcher, egui::Rect) {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut launcher = Launcher::new(&ctx, None, false, false);
+        launcher.workspaces = (0..rows).map(|i| format!("project-{i}").into()).collect();
+        launcher.error = None;
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+        (ctx, launcher, window)
+    }
+
+    fn focused(ctx: &egui::Context) -> egui::Rect {
+        let id = ctx
+            .memory(|memory| memory.focused())
+            .unwrap_or_else(|| panic!("no focus at {}", ctx.input(|i| i.time)));
+        ctx.read_response(id).unwrap().rect
+    }
+
+    #[test]
+    fn tab_reaches_every_control_of_a_low_window() {
+        let long_error = format!("Not a folder: C:\\{}", "long-name\\".repeat(40));
+        for (width, height, rows, error) in [
+            (453.0, 267.0, 40, None),
+            (453.0, 267.0, 1, None),
+            (680.0, 400.0, 40, Some(long_error)),
+        ] {
+            let (ctx, mut launcher, window) = start_page(width, height, rows);
+            launcher.error = error;
+            let _ = settle(&ctx, &mut launcher, window, egui::Event::PointerGone);
+            let mut press =
+                |modifiers| settle(&ctx, &mut launcher, window, key(egui::Key::Tab, modifiers));
+            for name in ["Add folder...", "Open folder..."] {
+                let output = press(egui::Modifiers::SHIFT);
+                let (text, _) = painted(&output, name).unwrap();
+                let button = focused(&ctx);
+                assert!(button.contains(text.center()), "{name} {rows}: {button:?}");
+                assert!(window.contains_rect(button), "{name} {rows}: {button:?}");
+            }
+            // From nothing focused: the File menu, then a control of the first row, which the
+            // page has scrolled past.
+            ctx.memory_mut(|memory| memory.surrender_focus(memory.focused().unwrap()));
+            press(egui::Modifiers::NONE);
+            press(egui::Modifiers::NONE);
+            let in_row = focused(&ctx);
+            assert!(in_row.height() == 24.0, "not in a row: {in_row:?}");
+            assert!(window.contains_rect(in_row), "row {rows}: {in_row:?}");
+        }
+    }
+
+    #[test]
+    fn tab_into_a_row_below_the_fold_brings_it_into_view() {
+        let (ctx, mut launcher, window) = start_page(453.0, 267.0, 40);
+        // A long error pushes the card below the window.
+        launcher.error = Some(format!("Not a folder: C:\\{}", "long-name\\".repeat(60)));
+        let _ = settle(&ctx, &mut launcher, window, egui::Event::PointerGone);
+        for _ in 0..2 {
+            let tab = key(egui::Key::Tab, egui::Modifiers::NONE);
+            let _ = settle(&ctx, &mut launcher, window, tab);
+        }
+        let in_row = focused(&ctx);
+        assert!(in_row.height() == 24.0, "not in a row: {in_row:?}");
+        assert!(window.contains_rect(in_row), "{in_row:?}");
+    }
+
+    #[test]
+    fn the_whole_page_scrolls_only_when_the_window_is_too_low() {
+        for (width, height, scrolls) in [
+            (453.0, 267.0, true),
+            (680.0, 400.0, false),
+            (960.0, 680.0, false),
+        ] {
+            let (ctx, mut launcher, window) = start_page(width, height, 40);
+            // Over the title, outside the rows.
+            let pointer = egui::Event::PointerMoved(egui::pos2(width / 2.0, 60.0));
+            let before = settle(&ctx, &mut launcher, window, pointer);
+            let wheel = egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -1000.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let after = settle(&ctx, &mut launcher, window, wheel);
+            let title = |output| painted(output, "Workspaces").map(|(rect, _)| rect.top());
+            assert_eq!(title(&after) != title(&before), scrolls, "{width}x{height}");
+            let (button, _) = painted(&after, "Add folder...").unwrap();
+            assert!(window.contains_rect(button), "{width}x{height}: {button:?}");
+            // Scrolled to the end, the rows area is fully in view and not squeezed.
+            let rows = after.shapes.iter().find(|clipped| {
+                matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.job.text.starts_with("project-"))
+            });
+            assert!(rows.unwrap().clip_rect.height() >= MIN_ROWS_HEIGHT - 0.5);
+        }
     }
 
     #[test]
