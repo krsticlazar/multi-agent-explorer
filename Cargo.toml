@@ -23,9 +23,10 @@ eframe = { version = "0.38", default-features = false, features = ["glow", "defa
 [target.'cfg(windows)'.dependencies]
 window-vibrancy = "0.8"
 # Self-update: blocking HTTPS over SChannel (OS trust store, no bundled crypto); Win32 for the
-# update lock and closing this exe's other windows. windows-sys 0.61 is already in the tree.
+# update lock, closing this exe's other windows and the local time offset.
+# windows-sys 0.61 is already in the tree.
 ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_System_Time", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 lto = true

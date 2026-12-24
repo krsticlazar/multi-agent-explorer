@@ -1,37 +1,18 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[cfg(windows)]
-#[repr(C)]
-#[derive(Default)]
-struct Zone {
-    bias: i32,
-    standard_name: [u16; 32],
-    standard_date: [u16; 8],
-    standard_bias: i32,
-    daylight_name: [u16; 32],
-    daylight_date: [u16; 8],
-    daylight_bias: i32,
-    key: [[u16; 32]; 4],
-    disabled: u8,
-}
-
-#[cfg(windows)]
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn GetDynamicTimeZoneInformation(zone: *mut Zone) -> u32;
-    fn SystemTimeToTzSpecificLocalTimeEx(
-        zone: *const Zone,
-        utc: *const [u16; 8],
-        local: *mut [u16; 8],
-    ) -> i32;
-    fn FileTimeToSystemTime(file: *const u64, time: *mut [u16; 8]) -> i32;
-    fn SystemTimeToFileTime(time: *const [u16; 8], file: *mut u64) -> i32;
-}
+use windows_sys::Win32::{
+    Foundation::{FILETIME, SYSTEMTIME},
+    System::Time::{
+        DYNAMIC_TIME_ZONE_INFORMATION, FileTimeToSystemTime, GetDynamicTimeZoneInformation,
+        SystemTimeToFileTime, SystemTimeToTzSpecificLocalTimeEx,
+    },
+};
 
 #[cfg(windows)]
 pub fn utc_offset(time: SystemTime) -> Option<i64> {
-    let mut zone = Zone::default();
-    // SAFETY: Zone matches DYNAMIC_TIME_ZONE_INFORMATION including its BOOLEAN.
+    let mut zone = DYNAMIC_TIME_ZONE_INFORMATION::default();
+    // SAFETY: The output pointer is to a live, initialized structure.
     if unsafe { GetDynamicTimeZoneInformation(&mut zone) } == u32::MAX {
         return None;
     }
@@ -39,21 +20,25 @@ pub fn utc_offset(time: SystemTime) -> Option<i64> {
 }
 
 #[cfg(windows)]
-fn windows_offset(time: SystemTime, zone: &Zone) -> Option<i64> {
+fn windows_offset(time: SystemTime, zone: &DYNAMIC_TIME_ZONE_INFORMATION) -> Option<i64> {
     let stamp = u64::try_from((seconds(time, None) + 11_644_473_600) * 10_000_000).ok()?;
-    let mut utc = [0; 8];
-    let mut local = [0; 8];
-    let mut wall = 0;
-    // SAFETY: SYSTEMTIME is eight WORDs and FILETIME two DWORDs on little-endian Windows.
-    // Each conversion uses distinct, initialized input and output storage.
+    let file = FILETIME {
+        dwLowDateTime: stamp as u32,
+        dwHighDateTime: (stamp >> 32) as u32,
+    };
+    let mut utc = SYSTEMTIME::default();
+    let mut local = SYSTEMTIME::default();
+    let mut wall = FILETIME::default();
+    // SAFETY: Each conversion uses distinct, initialized input and output storage.
     unsafe {
-        if FileTimeToSystemTime(&stamp, &mut utc) == 0
+        if FileTimeToSystemTime(&file, &mut utc) == 0
             || SystemTimeToTzSpecificLocalTimeEx(zone, &utc, &mut local) == 0
             || SystemTimeToFileTime(&local, &mut wall) == 0
         {
             return None;
         }
     }
+    let wall = u64::from(wall.dwHighDateTime) << 32 | u64::from(wall.dwLowDateTime);
     Some((wall / 10_000_000) as i64 - (stamp / 10_000_000) as i64)
 }
 
@@ -248,17 +233,16 @@ mod tests {
             }
             #[cfg(windows)]
             {
-                let mut zone = Zone::default();
+                let mut zone = DYNAMIC_TIME_ZONE_INFORMATION::default();
                 // SAFETY: Only inspect the initialized key after a successful query.
                 if unsafe { GetDynamicTimeZoneInformation(&mut zone) } != u32::MAX {
                     let key: Vec<_> = zone
-                        .key
+                        .TimeZoneKeyName
                         .into_iter()
-                        .flatten()
                         .take_while(|&c| c != 0)
                         .collect();
                     if String::from_utf16_lossy(&key) == "Central Europe Standard Time"
-                        && zone.disabled == 0
+                        && !zone.DynamicDaylightTimeDisabled
                     {
                         assert_eq!(utc_offset(t), Some(offset));
                         assert_eq!(
