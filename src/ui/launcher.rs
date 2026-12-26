@@ -25,7 +25,7 @@ const NEW_WINDOW: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
 /// list. A window too low for that scrolls the whole start page.
 const MIN_ROWS_HEIGHT: f32 = 80.0;
 
-/// Top-level window: a File menu, the saved workspace list, and at most one open dashboard.
+/// Top-level window: the menu bar, the saved workspace list, and at most one open dashboard.
 /// Closing a dashboard drops its `App`, which ends its scanner thread on the next send.
 pub struct Launcher {
     ctx: egui::Context,
@@ -251,6 +251,7 @@ impl Launcher {
                     ui.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
+            ui.menu_button("Documentation", |ui| docs::menu(ui, &mut self.page));
             if ui.button(Page::Delete.title()).clicked() {
                 self.page = Some(Page::Delete);
             }
@@ -985,7 +986,7 @@ mod tests {
     }
 
     /// Controls in the menu bar before the page.
-    const BAR_STOPS: usize = 2;
+    const BAR_STOPS: usize = 3;
 
     #[test]
     fn tab_reaches_every_control_of_a_low_window() {
@@ -1122,6 +1123,39 @@ mod tests {
         let output = send(Vec::new());
         assert!(painted(&output, "Open recent").is_none());
         assert_eq!(launcher.open.unwrap().root, PathBuf::from(long));
+    }
+
+    #[test]
+    fn every_page_opens_from_the_menu_bar_and_closes() {
+        // The smallest window, at 100% and at 150%.
+        for (width, height) in [(680.0, 400.0), (453.0, 267.0)] {
+            let (ctx, mut launcher, window) = start_page(width, height, 1);
+            for page in [
+                Page::How,
+                Page::Statuses,
+                Page::Shortcuts,
+                Page::Privacy,
+                Page::Licenses,
+                Page::About,
+                Page::Delete,
+            ] {
+                let mut output = settle(&ctx, &mut launcher, window, Vec::new());
+                let mut names = vec![page.title()];
+                if page != Page::Delete {
+                    names.insert(0, "Documentation");
+                }
+                for name in names {
+                    let at = painted(&output, name).unwrap().0;
+                    assert!(window.contains_rect(at), "{name}: {at:?}");
+                    output = settle(&ctx, &mut launcher, window, click(at.center()));
+                }
+                assert_eq!(launcher.page, Some(page));
+                let close = painted(&output, "Close").unwrap().0;
+                assert!(window.contains_rect(close), "{page:?}: {close:?}");
+                settle(&ctx, &mut launcher, window, click(close.center()));
+                assert_eq!(launcher.page, None);
+            }
+        }
     }
 
     #[test]

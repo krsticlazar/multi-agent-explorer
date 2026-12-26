@@ -94,7 +94,13 @@ impl Updater {
         let Some(release) = &self.release else {
             return;
         };
-        let response = widgets::ghost_button(ui, Some(icons::UPDATE), "Update available")
+        // The other menus leave little room in the smallest window at 150%.
+        let label = if ui.available_width() < 170.0 {
+            "Update"
+        } else {
+            "Update available"
+        };
+        let response = widgets::ghost_button(ui, Some(icons::UPDATE), label)
             .on_hover_text(format!("MAX {} is available", release.version));
         if response.clicked() {
             self.open = true;
