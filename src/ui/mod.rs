@@ -1,3 +1,4 @@
+mod docs;
 mod explorer;
 mod fonts;
 mod icons;

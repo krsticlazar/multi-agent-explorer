@@ -272,6 +272,28 @@ pub fn status_text(ui: &mut Ui, status: Status) {
     });
 }
 
+/// The opaque card of every modal.
+pub fn dialog_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(theme::RAISED)
+        .stroke(Stroke::new(1.0, theme::CONTROL_STROKE))
+        .corner_radius(theme::R_LG)
+        .shadow(theme::SHADOW_POPUP)
+        .inner_margin(egui::Margin::same(theme::S6 as i8))
+}
+
+pub fn dialog_title(ui: &mut egui::Ui, icon: &str, color: egui::Color32, text: &str) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::S2;
+        ui.label(RichText::new(icon).font(fonts::icon(16.0)).color(color));
+        ui.label(
+            RichText::new(text)
+                .font(fonts::semibold(theme::TITLE))
+                .color(theme::TEXT_PRIMARY),
+        );
+    });
+}
+
 pub fn tabs<T: PartialEq + Copy>(
     ui: &mut Ui,
     id_salt: &str,

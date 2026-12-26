@@ -8,9 +8,9 @@ use std::{
     thread,
 };
 
-use eframe::egui::{self, Align, Layout, Margin, ProgressBar, RichText, Spinner, Stroke};
+use eframe::egui::{self, Align, Layout, ProgressBar, RichText, Spinner};
 
-use super::{explorer, fonts, icons, theme, widgets};
+use super::{explorer, icons, theme, widgets};
 use crate::update::{self, Progress, Release};
 
 const MIB: u64 = 1024 * 1024;
@@ -105,22 +105,16 @@ impl Updater {
         let Some(release) = self.release.clone().filter(|_| self.open) else {
             return;
         };
-        let frame = egui::Frame::new()
-            .fill(theme::RAISED)
-            .stroke(Stroke::new(1.0, theme::CONTROL_STROKE))
-            .corner_radius(theme::R_LG)
-            .shadow(theme::SHADOW_POPUP)
-            .inner_margin(Margin::same(theme::S6 as i8));
         let mut start = false;
         let mut close = false;
         let out = egui::Modal::new(egui::Id::unique("update-dialog"))
-            .frame(frame)
+            .frame(widgets::dialog_frame())
             .show(ctx, |ui| {
                 ui.set_width(440.0);
                 ui.spacing_mut().item_spacing.y = theme::S1;
                 match &self.stage {
                     Stage::Ask => {
-                        title(ui, icons::UPDATE, theme::ACCENT, "Update available");
+                        widgets::dialog_title(ui, icons::UPDATE, theme::ACCENT, "Update available");
                         ui.add_space(theme::S4);
                         widgets::property_row(ui, "Current version", |ui| {
                             mono(ui, update::CURRENT)
@@ -153,12 +147,12 @@ impl Updater {
                         });
                     }
                     Stage::Installing(progress) => {
-                        title(ui, icons::UPDATE, theme::ACCENT, "Updating MAX");
+                        widgets::dialog_title(ui, icons::UPDATE, theme::ACCENT, "Updating MAX");
                         ui.add_space(theme::S4);
                         progress_view(ui, *progress);
                     }
                     Stage::Failed(error) => {
-                        title(ui, icons::ALERT, theme::FAILED, "Update failed");
+                        widgets::dialog_title(ui, icons::ALERT, theme::FAILED, "Update failed");
                         ui.add_space(theme::S3);
                         ui.label(RichText::new(error).color(theme::TEXT_PRIMARY));
                         ui.add_space(theme::S4);
@@ -199,18 +193,6 @@ impl Updater {
             ctx.request_repaint();
         });
     }
-}
-
-fn title(ui: &mut egui::Ui, icon: &str, color: egui::Color32, text: &str) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = theme::S2;
-        ui.label(RichText::new(icon).font(fonts::icon(16.0)).color(color));
-        ui.label(
-            RichText::new(text)
-                .font(fonts::semibold(theme::TITLE))
-                .color(theme::TEXT_PRIMARY),
-        );
-    });
 }
 
 fn mono(ui: &mut egui::Ui, value: &str) {

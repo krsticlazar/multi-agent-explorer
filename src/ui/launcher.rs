@@ -8,7 +8,13 @@ use std::{
 
 use eframe::egui::{self, Align, Button, CentralPanel, Label, Layout, MenuBar, Panel, RichText};
 
-use super::{App, fonts, icons, theme, update::Updater, widgets};
+use super::{
+    App,
+    docs::{self, Page},
+    fonts, icons, theme,
+    update::Updater,
+    widgets,
+};
 
 const NEW_WINDOW: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
     egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
@@ -38,6 +44,8 @@ pub struct Launcher {
     /// OS backdrop (Mica) shows through the translucent canvas.
     glass: bool,
     update: Updater,
+    /// The page shown over the window.
+    page: Option<Page>,
     /// What `main` wants done once, after the first frame was painted; `None` in tests.
     pub after_first_frame: Option<fn()>,
     /// The frame number of the first `ui` call.
@@ -80,6 +88,7 @@ impl Launcher {
             icon,
             glass,
             update: Updater::new(ctx, check_updates),
+            page: None,
             after_first_frame: None,
             first_frame: None,
         };
@@ -242,6 +251,9 @@ impl Launcher {
                     ui.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
+            if ui.button(Page::Delete.title()).clicked() {
+                self.page = Some(Page::Delete);
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 self.update.indicator(ui)
             });
@@ -571,6 +583,7 @@ impl eframe::App for Launcher {
         }
         let reopen = self.open.as_ref().map(|app| app.root.as_path());
         self.update.dialog(&ctx, reopen);
+        docs::dialog(&ctx, &mut self.page);
     }
 }
 
@@ -971,6 +984,9 @@ mod tests {
         ctx.read_response(id).unwrap().rect
     }
 
+    /// Controls in the menu bar before the page.
+    const BAR_STOPS: usize = 2;
+
     #[test]
     fn tab_reaches_every_control_of_a_low_window() {
         let long_error = format!("Not a folder: C:\\{}", "long-name\\".repeat(40));
@@ -997,11 +1013,12 @@ mod tests {
                 assert!(button.contains(text.center()), "{name} {rows}: {button:?}");
                 assert!(window.contains_rect(button), "{name} {rows}: {button:?}");
             }
-            // From nothing focused: the File menu, then a control of the first row, which the
+            // From nothing focused: the menu bar, then a control of the first row, which the
             // page has scrolled past.
             ctx.memory_mut(|memory| memory.surrender_focus(memory.focused().unwrap()));
-            press(egui::Modifiers::NONE);
-            press(egui::Modifiers::NONE);
+            for _ in 0..=BAR_STOPS {
+                press(egui::Modifiers::NONE);
+            }
             let in_row = focused(&ctx);
             assert!(in_row.height() == 52.0, "not in a row: {in_row:?}");
             assert!(window.contains_rect(in_row), "row {rows}: {in_row:?}");
@@ -1014,7 +1031,7 @@ mod tests {
         // A long error pushes the card below the window.
         launcher.error = Some(format!("Not a folder: C:\\{}", "long-name\\".repeat(60)));
         let _ = settle(&ctx, &mut launcher, window, vec![egui::Event::PointerGone]);
-        for _ in 0..2 {
+        for _ in 0..=BAR_STOPS {
             let tab = key(egui::Key::Tab, egui::Modifiers::NONE);
             let _ = settle(&ctx, &mut launcher, window, vec![tab]);
         }
