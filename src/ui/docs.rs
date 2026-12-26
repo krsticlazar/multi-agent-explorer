@@ -51,11 +51,11 @@ const STATUSES: &[(Status, &str)] = &[
     ),
     (
         Status::Completed,
-        "The last turn finished and the process has ended. A subagent is Completed as soon as its turn finishes.",
+        "The last turn is done and the agent has ended.",
     ),
     (
         Status::Interrupted,
-        "The turn was aborted, or the process ended in the middle of it.",
+        "The turn was aborted, or the process ended mid-turn.",
     ),
     (
         Status::RateLimited,
@@ -178,7 +178,7 @@ impl Page {
             Self::Licenses => {
                 for (name, license) in LICENSES {
                     widgets::section_heading(ui, None, name);
-                    text(ui, license);
+                    ui.label(RichText::new(*license).small().color(theme::TEXT_SECONDARY));
                     ui.add_space(theme::S4);
                 }
                 text(
@@ -228,14 +228,18 @@ pub fn menu(ui: &mut egui::Ui, open: &mut Option<Page>) {
     for page in Page::GUIDES {
         if ui.button(page.title()).clicked() {
             *open = Some(page);
+            // Only a mouse click closes a menu by itself.
+            ui.close();
         }
     }
     ui.separator();
     if ui.button("Report a problem...").clicked() {
         explorer::open_url(ISSUES);
+        ui.close();
     }
     if ui.button(Page::About.title()).clicked() {
         *open = Some(Page::About);
+        ui.close();
     }
 }
 

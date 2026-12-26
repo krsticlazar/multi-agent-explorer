@@ -1159,6 +1159,24 @@ mod tests {
     }
 
     #[test]
+    fn a_page_opened_from_the_keyboard_closes_the_menu() {
+        let (ctx, mut launcher, window) = start_page(960.0, 680.0, 1);
+        let mut output = settle(&ctx, &mut launcher, window, Vec::new());
+        for pressed in [
+            egui::Key::Tab,
+            egui::Key::Tab,
+            egui::Key::Enter,
+            egui::Key::Tab,
+            egui::Key::Enter,
+        ] {
+            let event = key(pressed, egui::Modifiers::NONE);
+            output = settle(&ctx, &mut launcher, window, vec![event]);
+        }
+        assert_eq!(launcher.page, Some(Page::How));
+        assert!(painted(&output, "Report a problem").is_none());
+    }
+
+    #[test]
     fn a_listed_folder_opens_without_being_checked() {
         let (_, mut launcher, _) = start_page(960.0, 680.0, 0);
         let gone = |name| env::temp_dir().join(format!("max-{name}-{}", std::process::id()));
