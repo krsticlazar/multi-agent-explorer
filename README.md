@@ -64,6 +64,12 @@ The list is a plain text file outside your projects: `%APPDATA%\max\workspaces.t
 
 For starter projects, MAX also shows the status a worker wrote in its `report.md`: Completed, Partial, Blocked, Question or Failed.
 
+## Help in the app
+
+The **Documentation** menu explains how MAX works, the statuses, the keyboard shortcuts, privacy and licenses, and links to GitHub Issues.
+
+MAX deletes nothing. **Want to delete sessions?** links to [MASKL](https://github.com/krsticlazar/multi-agent-session-kleaner/releases), a separate app that archives or permanently deletes Codex and Claude Code sessions.
+
 ## Privacy
 
 - MAX reads `~/.claude`, `~/.codex` and the project's `.runtime/` folder and `PLAN.md`. It does not read credential files or `.env` files.

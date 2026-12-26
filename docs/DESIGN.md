@@ -161,7 +161,7 @@ Animations never delay an action: clicks act on the frame they arrive.
 
 ```text
 +------------------------------------------------------------------------------+
-| File                                                                         |
+| File   Documentation   Want to delete sessions?                              |
 +------------------------------------------------------------------------------+
 | example-project                                                              |
 | D:\Example\example-project                                                   |
@@ -185,6 +185,12 @@ Animations never delay an action: clicks act on the frame they arrive.
   Open recent scrolls when it is taller than the window. A refresh keeps the
   selected session, search, filters, open groups and tab; another workspace
   starts clean.
+- The Documentation menu holds short built-in pages about MAX: How MAX works,
+  Session statuses, Keyboard shortcuts, Privacy and permissions, Licenses and
+  About MAX. Report a problem... opens GitHub Issues. `Want to delete
+  sessions?` points to MASKL, a separate app: MAX itself deletes nothing. Every
+  page is the same modal (`src/ui/docs.rs`), which scrolls when it is taller
+  than the window. Links open only on click.
 - The header sits on the backdrop: the project name (Title), its full path
   (Monospace, tertiary). There is no clock and no "live" sign: the header
   speaks only when the data cannot be trusted, with `Refresh error` or `Stale`

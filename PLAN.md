@@ -217,6 +217,9 @@ Planner choices, the owner has not been asked (how to undo each):
 
 Considered and rejected for now: a `codex resume` command, a faster first scan, `accesskit`, the chevron as a Tab stop, the `report.md` path in details, a non-optional download total, marking an unfinished subagent Interrupted by age, tests as a separate task, rechecking `(missing)` folders on a timer, arrow keys in the list, cost estimates, history charts and notifications.
 
+Done on `documentation` (2026-12-26, for v0.1.8, not released)
+- Menu bar: a Documentation menu with short built-in pages about MAX, and `Want to delete sessions?`, which links to MASKL. No new dependency or network request.
+
 v0.1.6 after its release
 - Tested live with ten parallel labeled runs (all nested, each status matched the end time Codex recorded) and earlier with a run that had its own subagent.
 - The bootstrap templates in multi-agent-project-starter do not add the label yet. That repository's own agents do it from a local brief; MAX does not depend on it.
@@ -257,6 +260,7 @@ Release history
 - v0.1.7 is for Windows only, 2026-12-24. It shows what needs attention, reads Waiting and Claude limits and errors, nests subagents under the agent that started them, makes the update safer, and fixes a window that could not be dragged between monitors with different scales.
 
 ## Decisions
+- 2026-12-26: The owner rejected notes and a project document viewer in MAX. The menu beside File is documentation about MAX itself.
 - 2026-12-22: Codex nesting uses an explicit label only; MAX never guesses a parent from start times. The older rule stays: a Codex worker listed with a task in the starter's `workers.md` appears under the project's single Orchestrator session. An exe with a release name follows the version after an update; a name the user chose stays.
 - 2026-12-22: No clock, no Live sign and no Running lamp pulse. This replaces the pulse in the 2026-12-21 entry. README pictures are illustrations without real project names.
 - 2026-12-21: For bigger tasks, Claude subagents (an Opus orchestrator, Sonnet workers) are the default instead of the 2026-12-20 Codex Astra/Sol workflow. Small fixes are done by the lead directly.
