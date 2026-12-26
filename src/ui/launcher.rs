@@ -217,6 +217,9 @@ impl Launcher {
 
     fn menu(&mut self, ui: &mut egui::Ui) {
         MenuBar::new().ui(ui, |ui| {
+            // Room around the words, so the hover background is not cramped; less between them.
+            ui.spacing_mut().button_padding.x = theme::S2;
+            ui.spacing_mut().item_spacing.x = 2.0;
             ui.menu_button("File", |ui| {
                 let shortcut = ui.ctx().format_shortcut(&NEW_WINDOW);
                 if ui
@@ -1155,6 +1158,31 @@ mod tests {
                 settle(&ctx, &mut launcher, window, click(close.center()));
                 assert_eq!(launcher.page, None);
             }
+        }
+    }
+
+    #[test]
+    fn the_hover_background_leaves_room_around_a_menu_name() {
+        let (ctx, mut launcher, window) = start_page(960.0, 680.0, 1);
+        let output = settle(&ctx, &mut launcher, window, Vec::new());
+        for name in ["File", "Documentation", "Want to delete sessions?"] {
+            let text = painted(&output, name).unwrap().0;
+            let over = vec![egui::Event::PointerMoved(text.center())];
+            let output = settle(&ctx, &mut launcher, window, over);
+            let room = output.shapes.iter().any(|clipped| match &clipped.shape {
+                egui::Shape::Rect(shape) => {
+                    let (left, right) = (
+                        text.left() - shape.rect.left(),
+                        shape.rect.right() - text.right(),
+                    );
+                    shape.fill.a() > 0
+                        && (7.0..10.0).contains(&left)
+                        && (7.0..10.0).contains(&right)
+                        && clipped.clip_rect.contains_rect(shape.rect)
+                }
+                _ => false,
+            });
+            assert!(room, "{name}");
         }
     }
 
