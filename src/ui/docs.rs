@@ -114,6 +114,10 @@ const PRIVACY: &[(&str, &str)] = &[
     ),
 ];
 
+/// Made by assets/make_licenses.py: a list of libraries, then blocks of license text.
+const RUST_LICENSES: &str = include_str!("../../assets/rust-licenses.txt");
+const BREAK: &str = "\n\n========================================\n\n";
+
 const LICENSES: &[(&str, &str)] = &[
     ("MAX", include_str!("../../LICENSE")),
     (
@@ -177,14 +181,24 @@ impl Page {
             Self::Privacy => rows(ui, PRIVACY),
             Self::Licenses => {
                 for (name, license) in LICENSES {
-                    widgets::section_heading(ui, None, name);
-                    ui.label(RichText::new(*license).small().color(theme::TEXT_SECONDARY));
-                    ui.add_space(theme::S4);
+                    section(ui, name, *name == "MAX", |ui| small(ui, license));
                 }
-                text(
-                    ui,
-                    "The Rust libraries MAX uses are listed in Cargo.toml on GitHub.",
-                );
+                section(ui, "Rust libraries", false, |ui| {
+                    for (name, version, license, link) in rust_libraries() {
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.link(name).on_hover_text(link).clicked() {
+                                explorer::open_url(link);
+                            }
+                            small(ui, &format!("{version} · {license}"));
+                        });
+                    }
+                });
+                section(ui, "Rust library license texts", false, |ui| {
+                    for block in RUST_LICENSES.split(BREAK).skip(1) {
+                        small(ui, block);
+                        ui.separator();
+                    }
+                });
             }
             Self::About => {
                 text(
@@ -211,6 +225,27 @@ impl Page {
             _ => None,
         }
     }
+}
+
+/// Name, version, license and link of every Rust library in the exe.
+fn rust_libraries() -> impl Iterator<Item = (&'static str, &'static str, &'static str, &'static str)>
+{
+    let list = RUST_LICENSES.split(BREAK).next().unwrap_or_default();
+    list.lines().filter_map(|line| {
+        let mut parts = line.split('\t');
+        Some((parts.next()?, parts.next()?, parts.next()?, parts.next()?))
+    })
+}
+
+/// A closed section costs nothing: its texts are laid out only while it is open.
+fn section(ui: &mut egui::Ui, name: &str, open: bool, body: impl FnOnce(&mut egui::Ui)) {
+    egui::CollapsingHeader::new(RichText::new(name).color(theme::TEXT_PRIMARY))
+        .default_open(open)
+        .show(ui, body);
+}
+
+fn small(ui: &mut egui::Ui, value: &str) {
+    ui.label(RichText::new(value).small().color(theme::TEXT_SECONDARY));
 }
 
 fn text(ui: &mut egui::Ui, value: &str) {
@@ -283,5 +318,32 @@ pub fn dialog(ctx: &egui::Context, open: &mut Option<Page>) {
         });
     if close || out.should_close() {
         *open = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_license_list_matches_the_direct_dependencies() {
+        let libraries: Vec<_> = rust_libraries().collect();
+        let lock = include_str!("../../Cargo.lock").replace('\r', "");
+        for (name, version, license, link) in &libraries {
+            assert!(
+                !license.is_empty() && link.starts_with("https://"),
+                "{name}"
+            );
+            // Out of date after a dependency change: run assets/make_licenses.py.
+            let entry = format!("name = \"{name}\"\nversion = \"{version}\"\n");
+            assert!(
+                *name == "Rust standard library" || lock.contains(&entry),
+                "{name} {version}"
+            );
+        }
+        for name in ["eframe", "zstd", "ureq", "windows-sys", "sha2"] {
+            assert!(libraries.iter().any(|library| library.0 == name), "{name}");
+        }
+        assert!(RUST_LICENSES.split(BREAK).count() > 10);
     }
 }
