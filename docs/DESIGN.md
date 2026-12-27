@@ -190,7 +190,9 @@ Animations never delay an action: clicks act on the frame they arrive.
   About MAX. Report a problem... opens GitHub Issues. `Want to delete
   sessions?` points to MASKL, a separate app: MAX itself deletes nothing. Every
   page is the same modal (`src/ui/docs.rs`), which scrolls when it is taller
-  than the window. Links open only on click.
+  than the window. Links open only on click. Licenses has sections for
+  MAX, the fonts, the icons and every Rust library in the exe, with links;
+  `assets/make_licenses.py` writes that list.
 - The header sits on the backdrop: the project name (Title), its full path
   (Monospace, tertiary). There is no clock and no "live" sign: the header
   speaks only when the data cannot be trusted, with `Refresh error` or `Stale`

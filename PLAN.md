@@ -219,6 +219,7 @@ Considered and rejected for now: a `codex resume` command, a faster first scan, 
 
 Done on `documentation` (2026-12-26, for v0.1.8, not released)
 - Menu bar: a Documentation menu with short built-in pages about MAX, and `Want to delete sessions?`, which links to MASKL. No new dependency or network request.
+- Documentation > Licenses lists every Rust library in the exe with its version, license, link and license text (branch `licenses`, 2026-12-27).
 
 v0.1.6 after its release
 - Tested live with ten parallel labeled runs (all nested, each status matched the end time Codex recorded) and earlier with a run that had its own subagent.

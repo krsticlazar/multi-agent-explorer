@@ -123,4 +123,4 @@ sudo apt-get install libdbus-1-dev libx11-dev libxrandr-dev libxi-dev libxcursor
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). The Rust libraries inside MAX and their licenses are in [rust-licenses.txt](assets/rust-licenses.txt), and the bundled fonts and icons in [assets/fonts](assets/fonts/README.md). The app shows them too, under **Documentation > Licenses**.

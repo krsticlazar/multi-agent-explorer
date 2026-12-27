@@ -26,7 +26,7 @@ The owner created the production key on 2026-12-22 and its public key is in `REL
 
 Run these from the repository root on Windows, in Git Bash (for `sha256sum`). `<ver>` is the version without `v`, for example `0.1.4`.
 
-1. On the version branch, set `version = "<ver>"` in `Cargo.toml`, update `Cargo.lock` by building, update the README download link and PLAN.md, and commit and push. `main` moves only in step 8.
+1. On the version branch, set `version = "<ver>"` in `Cargo.toml`, update `Cargo.lock` by building, run `python assets/make_licenses.py` (the license list of the Rust libraries), update the README download link and PLAN.md, and commit and push. `main` moves only in step 8.
 2. `cargo test`
 3. `cargo build --release`. A running MAX locks `target/release/max.exe`; then build with `--target-dir <other folder>` and copy the exe from there.
 4. Copy the exe to its release name, in an empty folder so that only release files are listed. The project uses `target/dist` and first moves the previous release to `target/dist-<old ver>`:
