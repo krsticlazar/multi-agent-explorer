@@ -1,6 +1,6 @@
 use std::{
     io,
-    process::Command,
+    process::{Command, Stdio},
     thread::{self, JoinHandle},
 };
 
@@ -15,6 +15,11 @@ pub fn open_url(url: &str) {
 }
 
 fn open_in_background(mut command: Command) -> io::Result<JoinHandle<()>> {
+    // An updated MAX can have a stdout pipe whose reader has exited.
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     // Some desktop handlers keep xdg-open running until the app they opened exits.
     // Start and reap the child in the same thread so the UI never has to wait for it.
     thread::Builder::new().spawn(move || match command.status() {
@@ -60,7 +65,14 @@ mod tests {
         ));
         let mut command = Command::new("sh");
         command
-            .args(["-c", "printf '%s' \"$$\" > \"$1\"", "xdg-open"])
+            .args([
+                "-c",
+                "test /proc/$$/fd/0 -ef /dev/null &&
+                 test /proc/$$/fd/1 -ef /dev/null &&
+                 test /proc/$$/fd/2 -ef /dev/null &&
+                 printf '%s' \"$$\" > \"$1\"",
+                "xdg-open",
+            ])
             .arg(&pid_file);
         open_in_background(command).unwrap().join().unwrap();
         let pid = fs::read_to_string(&pid_file).unwrap();

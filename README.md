@@ -14,7 +14,19 @@ Download `max-0.1.7-windows-x86_64.exe` and open it. There is no installer. Wind
 
 ### Linux (x86-64)
 
-The first Linux release is planned for a separate `linux-v<ver>` tag. Use the `.tar.gz` for a first install. MAX needs a graphical session with OpenGL and an XDG Desktop Portal file chooser or Zenity. The release build uses Ubuntu 22.04 (glibc 2.35). [MAX releases](https://github.com/krsticlazar/multi-agent-explorer/releases)
+The first Linux release is planned for a separate `linux-v<ver>` tag. Use the `.tar.gz` for a first install. MAX needs a Wayland or X11 session with a working OpenGL driver. The release build uses Ubuntu 22.04 (glibc 2.35). [MAX releases](https://github.com/krsticlazar/multi-agent-explorer/releases)
+
+MAX loads the display libraries at runtime. Use the packages for your session. XWayland uses the X11 packages.
+
+| Runtime | Debian / Ubuntu | Fedora | Arch | openSUSE |
+| --- | --- | --- | --- | --- |
+| Base (glibc and `libgcc_s.so.1`) | `libc6`, `libgcc-s1` | `glibc`, `libgcc` | `glibc`, `libgcc` | `glibc`, `libgcc_s1` |
+| X11 (`libX11.so.6`, `libX11-xcb.so.1`, `libXcursor.so.1`, `libXi.so.6`, `libxkbcommon-x11.so.0`) | `libx11-6`, `libx11-xcb1`, `libxcursor1`, `libxi6`, `libxkbcommon-x11-0` | `libX11`, `libX11-xcb`, `libXcursor`, `libXi`, `libxkbcommon-x11` | `libx11`, `libxcursor`, `libxi`, `libxkbcommon-x11` | `libX11-6`, `libX11-xcb1`, `libXcursor1`, `libXi6`, `libxkbcommon-x11-0` |
+| X11 OpenGL (`libGL.so.1` for GLX or `libEGL.so.1` for EGL) | `libgl1` or `libegl1` | `libglvnd-glx` or `libglvnd-egl` | `libglvnd` | `libglvnd` |
+| Wayland (`libwayland-client.so.0`, `libwayland-egl.so.1`, `libEGL.so.1`, `libxkbcommon.so.0`) | `libwayland-client0`, `libwayland-egl1`, `libegl1`, `libxkbcommon0` | `libwayland-client`, `libwayland-egl`, `libglvnd-egl`, `libxkbcommon` | `wayland`, `libglvnd`, `libxkbcommon` | `libwayland-client0`, `libwayland-egl1`, `libglvnd`, `libxkbcommon0` |
+| Portal file chooser (`libdbus-1.so.3`) | `libdbus-1-3` | `dbus-libs` | `dbus` | `libdbus-1-3` |
+
+For the file chooser, use `xdg-desktop-portal` with a backend that provides the file chooser for your desktop, or use `zenity`. Opening links requires `xdg-utils` for `xdg-open`.
 
 Download `max-<ver>-linux-x86_64.tar.gz` and `SHA256SUMS.txt` from the same Linux release. Run these commands in the download directory, replacing `<ver>` with the version you downloaded.
 
@@ -26,7 +38,7 @@ cd "max-$ver-linux-x86_64" &&
 ./install.sh
 ```
 
-Open **Multi-Agent Explorer** from your applications menu or run `~/.local/bin/max`. The installer puts the binary, launcher and icon under `~/.local`. To remove those three files, run `./install.sh --uninstall` from the extracted folder. Your saved workspace list stays in place.
+Open **Multi-Agent Explorer** from your applications menu or run `~/.local/bin/max`. The installer puts the binary, launcher and icon under `~/.local` and warns if it cannot resolve runtime libraries for your session. To remove those three files, run `./install.sh --uninstall` from the extracted folder. Your saved workspace list stays in place.
 
 ## What you see
 
@@ -120,6 +132,13 @@ There is no administrator prompt, service, scheduled task or helper program.
 <summary>How Linux updates are planned to work</summary>
 
 At startup, MAX lists GitHub releases and selects the highest valid stable `linux-v` version. When you choose **Update & restart**, MAX verifies the manifest signature and the raw binary checksum, then gives the new binary executable permissions. It keeps the old binary as `.update-old` and replaces the executable in one atomic rename. MAX restores the old binary if the new one fails to confirm startup.
+
+If MAX was killed during an update and the `.update-old` file is still present, quit any remaining MAX windows. Run the following with `exe` set to the original executable path. If prompted, confirm that you want to replace the interrupted update. Then start MAX again.
+
+```sh
+exe="$HOME/.local/bin/max"
+mv -iT -- "$exe.update-old" "$exe"
+```
 
 Other MAX windows stay open on the old version. MAX remembers the executable path from startup so **New window** can still open the installed binary after a replacement.
 
