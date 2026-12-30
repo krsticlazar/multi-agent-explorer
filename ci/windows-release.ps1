@@ -120,6 +120,7 @@ try {
     # The release exe has no console. Redirect both streams and wait for its actual exit code.
     $process = Start-Process -FilePath $exe -ArgumentList "--dump `"$project`"" -Environment $isolatedEnv `
         -RedirectStandardOutput $dump -RedirectStandardError $dumpErrors -PassThru
+    $null = $process.Handle
     try {
         if (-not $process.WaitForExit(30000)) {
             throw 'MAX --dump did not exit within 30 seconds.'
@@ -142,6 +143,7 @@ try {
     $startupLog = Join-Path $scratch 'startup.txt'
     $process = Start-Process -FilePath $exe -ArgumentList '--updated' -Environment $isolatedEnv `
         -RedirectStandardOutput $startupLog -PassThru
+    $null = $process.Handle
     try {
         $timer = [Diagnostics.Stopwatch]::StartNew()
         do {

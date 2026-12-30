@@ -1,6 +1,6 @@
 # MAX Windows release handoff
 
-Release commit `RELEASE_COMMIT`. Substitute the supplied full commit SHA in the two command blocks below. Both candidates come from that commit on `main` and take their version from its `Cargo.toml`. Use a USB stick that both systems can read, such as an exFAT stick labeled `MAXRELEASE`.
+Read this handoff from `main` and keep that copy open while working from the detached release commit. The copy at the release commit retains the `RELEASE_COMMIT` placeholder. Use the full release SHA recorded on `main` in the two command blocks below. Both candidates come from that commit and take their version from its `Cargo.toml`. Use a USB stick that both systems can read, such as an exFAT stick labeled `MAXRELEASE`.
 
 ## Build, test and sign on Windows
 
@@ -36,7 +36,7 @@ In File Explorer, open `max-release\target\dist\windows`. Copy `max-<ver>-window
 
 ## Verify the transfer and sign Linux
 
-On Linux, open a dedicated Bash session at the repository root with the release commit checked out. Confirm the clean checkout and the commit printed by the completed `ci/build-linux.sh` run that produced `target/dist/linux`. If the candidate's commit is uncertain, preserve the existing directory by moving it aside and run `ci/build-linux.sh` from the exact clean checkout. Use the actual USB mount path, offline key path and notes paths below. Keep the two checksum manifests in their respective platform directories. If `target/dist/windows` already exists, move it aside before running the transfer commands.
+On Linux, open a terminal at the repository root and run `bash` first. That starts a child shell so `set -e` returns you to the parent shell on error and leaves the terminal open. Confirm the commit printed by the completed `ci/build-linux.sh` run that produced `target/dist/linux`. If the candidate's commit is uncertain, preserve the existing directory by moving it aside and run `ci/build-linux.sh` from the exact clean checkout. Use the actual USB mount path and offline key path below. Keep the two checksum manifests in their respective platform directories. If `target/dist/windows` already exists, move it aside before running the transfer commands.
 
 ```bash
 set -euo pipefail
@@ -44,9 +44,8 @@ commit='RELEASE_COMMIT'
 repo=krsticlazar/multi-agent-explorer
 usb="/run/media/$USER/MAXRELEASE/MAX-Windows"
 linux_key='/path/to/offline/minisign.key'
-windows_notes='/path/to/windows-notes.md'
-linux_notes='/path/to/linux-notes.md'
 
+git switch --detach "$commit"
 test "$(git rev-parse --verify HEAD)" = "$commit"
 changes=$(git --no-optional-locks status --porcelain --untracked-files=normal)
 test -z "$changes"
@@ -55,6 +54,8 @@ git merge-base --is-ancestor "$commit" FETCH_HEAD
 ver=$(git show "$commit:Cargo.toml" | sed -n 's/^version = "\([0-9][0-9.]*\)"$/\1/p')
 public_key=$(git show "$commit:src/update/mod.rs" | sed -n 's/^pub const RELEASE_PUBLIC_KEY: &str = "\(.*\)";$/\1/p')
 [[ $ver =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && -n $public_key ]]
+windows_notes="docs/release-notes/$ver/windows.md"
+linux_notes="docs/release-notes/$ver/linux.md"
 windows_tag="v$ver"
 linux_tag="linux-v$ver"
 windows_exe="max-$ver-windows-x86_64.exe"
@@ -124,35 +125,44 @@ download_and_verify() (
     verify_assets "$verify_dir" "$comment" "$@"
 )
 
-expected_latest=$(gh api "repos/$repo/releases/latest" --jq .tag_name)
-[[ $expected_latest =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-published_tags=()
-read -r -p "Create, verify and publish Windows $windows_tag from $commit as latest? Yes/No? " answer
-if [[ $answer == Yes ]]; then
-    check_tag "$windows_tag"
-    gh release create "$windows_tag" "$windows_dist/$windows_exe" \
-        "$windows_dist/SHA256SUMS.txt" "$windows_dist/SHA256SUMS.txt.minisig" \
-        --repo "$repo" --draft --target "$commit" --title "$windows_tag" --notes-file "$windows_notes"
-    download_and_verify "$windows_tag" "$windows_comment" "$windows_exe"
-    check_tag "$windows_tag"
-    gh release edit "$windows_tag" --repo "$repo" --draft=false --latest=true
-    expected_latest=$windows_tag
-    published_tags+=("$windows_tag")
-fi
+publish_releases() {
+    local answer
+    expected_latest=$(gh api "repos/$repo/releases/latest" --jq .tag_name)
+    [[ $expected_latest =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+    published_tags=()
+    IFS= read -r -p "Create, verify and publish Windows $windows_tag from $commit as latest? Yes/No? " answer || return 1
+    if [[ $answer == Yes ]]; then
+        check_tag "$windows_tag"
+        gh release create "$windows_tag" "$windows_dist/$windows_exe" \
+            "$windows_dist/SHA256SUMS.txt" "$windows_dist/SHA256SUMS.txt.minisig" \
+            --repo "$repo" --draft --target "$commit" --title "$windows_tag" --notes-file "$windows_notes"
+        download_and_verify "$windows_tag" "$windows_comment" "$windows_exe"
+        check_tag "$windows_tag"
+        gh release edit "$windows_tag" --repo "$repo" --draft=false --latest=true
+        expected_latest=$windows_tag
+        published_tags+=("$windows_tag")
+    fi
 
-# Confirm the expected Windows release is latest before proceeding.
-test "$(gh api "repos/$repo/releases/latest" --jq .tag_name)" = "$expected_latest"
-read -r -p "Create, verify and publish Linux $linux_tag from $commit with --latest=false? Yes/No? " answer
-if [[ $answer == Yes ]]; then
-    check_tag "$linux_tag"
-    gh release create "$linux_tag" "$linux_dist/$linux_binary" "$linux_dist/$linux_binary.tar.gz" \
-        "$linux_dist/SHA256SUMS.txt" "$linux_dist/SHA256SUMS.txt.minisig" \
-        --repo "$repo" --draft --latest=false --target "$commit" --title "$linux_tag" --notes-file "$linux_notes"
-    download_and_verify "$linux_tag" "$linux_comment" "$linux_binary" "$linux_binary.tar.gz"
-    check_tag "$linux_tag"
-    gh release edit "$linux_tag" --repo "$repo" --draft=false --latest=false
-    published_tags+=("$linux_tag")
-fi
+    # Confirm the expected Windows release is latest before proceeding.
+    test "$(gh api "repos/$repo/releases/latest" --jq .tag_name)" = "$expected_latest"
+    IFS= read -r -p "Create, verify and publish Linux $linux_tag from $commit with --latest=false? Yes/No? " answer || return 1
+    if [[ $answer == Yes ]]; then
+        check_tag "$linux_tag"
+        gh release create "$linux_tag" "$linux_dist/$linux_binary" "$linux_dist/$linux_binary.tar.gz" \
+            "$linux_dist/SHA256SUMS.txt" "$linux_dist/SHA256SUMS.txt.minisig" \
+            --repo "$repo" --draft --latest=false --target "$commit" --title "$linux_tag" --notes-file "$linux_notes"
+        download_and_verify "$linux_tag" "$linux_comment" "$linux_binary" "$linux_binary.tar.gz"
+        check_tag "$linux_tag"
+        gh release edit "$linux_tag" --repo "$repo" --draft=false --latest=false
+        published_tags+=("$linux_tag")
+    fi
+}
+```
+
+Wait for the Bash prompt to return after pasting the definitions above. Paste the next line on its own, with no other commands queued. At each prompt, type `Yes` and press Enter to approve that platform, or type `No` to skip it.
+
+```bash
+publish_releases
 ```
 
 After publishing, run the following in the same session. Expect the Windows tag from `releases/latest`, even if only Linux shipped. For each release you published, expect a stable public release, a remote tag pointing to the release commit, and verified downloads.
@@ -172,7 +182,7 @@ for tag in "${published_tags[@]}"; do
 done
 ```
 
-On Windows after publication, open a writable disposable copy of the previous public MAX build with its original release filename. Click **Update available → Update & restart**. Expect MAX to restart into the new version and the exe filename to carry the new version. Record the releases in `PLAN.md` and update the README download links after returning to Linux.
+On Windows after publication, open a writable disposable copy of the previous public MAX build with its original release filename. Click **Update available → Update & restart**. Expect MAX to restart into the new version and the exe filename to carry the new version. Record the releases in `PLAN.md` after returning to Linux.
 
 ## Coverage
 
