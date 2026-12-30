@@ -3,9 +3,9 @@ FROM localhost/max-ci-linux:latest
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        fonts-dejavu-core libgl1-mesa-dri \
-        xauth xvfb scrot xdotool \
-        sway grim wtype \
+        dbus fonts-dejavu-core libgl1-mesa-dri libxkbcommon-x11-0 zenity \
+        openbox xauth xvfb scrot xdotool xclip \
+        sway grim wtype wl-clipboard jq imagemagick tesseract-ocr \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 1000 tester
 

@@ -1,0 +1,11 @@
+FROM docker.io/library/debian:trixie-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        dbus gnome-shell libgl1-mesa-dri nautilus \
+        pipewire python3-dbusmock wireplumber xdg-desktop-portal-gnome \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 1000 tester
+
+USER tester
+ENV HOME=/home/tester
