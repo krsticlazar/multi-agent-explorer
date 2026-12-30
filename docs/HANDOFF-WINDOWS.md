@@ -14,6 +14,7 @@ $signingKey = 'K:\offline\minisign.key' # Use the actual offline path.
 git clone --no-checkout https://github.com/krsticlazar/multi-agent-explorer.git max-release
 Set-Location max-release
 git switch --detach $commit
+rustup update stable
 rustup target add --toolchain stable x86_64-pc-windows-msvc
 rustup component add --toolchain stable clippy
 rustup run stable pwsh -NoProfile -File .\ci\windows-release.ps1 -Commit $commit -SigningKey $signingKey
