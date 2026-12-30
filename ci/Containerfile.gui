@@ -1,0 +1,15 @@
+# Build Containerfile.linux as localhost/max-ci-linux:latest first.
+FROM localhost/max-ci-linux:latest
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        fonts-dejavu-core libgl1-mesa-dri \
+        xauth xvfb scrot xdotool \
+        sway grim wtype \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 1000 tester
+
+# Sway must run as an unprivileged user inside the container.
+# On hosts with proprietary Nvidia modules loaded, start headless Sway with --unsupported-gpu.
+USER tester
+ENV HOME=/home/tester CARGO_HOME=/home/tester/.cargo

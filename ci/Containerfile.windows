@@ -1,0 +1,26 @@
+# MAX uses SystemTimeToTzSpecificLocalTimeEx, implemented in Wine 11.22.
+FROM quay.io/fedora/fedora:44
+
+RUN dnf -y --setopt=install_weak_deps=False install \
+        ca-certificates curl-minimal gcc mingw64-gcc \
+        wine-core wine-cms xorg-x11-xauth xorg-x11-server-Xvfb \
+    && dnf clean all
+
+# Wine copies its generated WinRT metadata from wine-common when creating a prefix.
+RUN dnf -y --setopt=install_weak_deps=False install wine-common \
+    && dnf clean all
+
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
+ENV PATH=/opt/cargo/bin:$PATH
+RUN curl --proto '=https' --tlsv1.2 -fsSLo /tmp/rustup.sh https://sh.rustup.rs \
+    && sh /tmp/rustup.sh -y --profile minimal --default-toolchain stable \
+        --component clippy --target x86_64-pc-windows-gnu --no-modify-path \
+    && rm /tmp/rustup.sh
+
+# Keep Wine prefix initialization unattended by disabling the optional Mono and Gecko installers.
+# Wine uses the host locale when mapping Windows Unicode paths to the container filesystem.
+ENV CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
+    CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER="xvfb-run -a wine" \
+    LANG=C.UTF-8 \
+    WINEDLLOVERRIDES="mscoree,mshtml=" \
+    WINEDEBUG=fixme-all
