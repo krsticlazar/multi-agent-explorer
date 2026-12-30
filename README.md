@@ -146,7 +146,7 @@ At startup, MAX lists GitHub releases and selects the highest valid stable `linu
 If MAX was killed during an update and the `.update-old` file is still present, quit any remaining MAX windows. Run the following with `exe` set to the original executable path. If prompted, confirm that you want to replace the interrupted update. Then start MAX again.
 
 ```sh
-exe="$HOME/.local/bin/max"
+exe="$HOME/.local/lib/io.github.krsticlazar.MultiAgentExplorer/max"
 mv -iT -- "$exe.update-old" "$exe"
 ```
 

@@ -462,14 +462,23 @@ printf 'worktree %s\0worktree %s/linked\0' "$PWD" "$MAX_TEST_WORKTREES"
             let stage = exe.with_added_extension("update-new");
             fs::write(&stage, b"#!/bin/sh\n[ \"$1\" = --updated ] && [ \"$2\" = /test ] && [ \"$(cat \"$0.update-old\")\" = original ] && echo max-update-started\n").unwrap();
             fs::set_permissions(&stage, Permissions::from_mode(0o700)).unwrap();
+            let original = exe.metadata().unwrap();
             let staged = stage.metadata().unwrap();
-            swap(
-                exe,
-                &exe.metadata().unwrap(),
-                &staged,
-                Some(Path::new("/test")),
-            )
-            .unwrap();
+            // A concurrent fork can briefly inherit the script's writable descriptor.
+            // Rollback consumes the stage, so keep a link for a bounded retry.
+            let script = exe.with_file_name("script");
+            fs::hard_link(&stage, &script).unwrap();
+            for attempt in 0..3 {
+                match swap(exe, &original, &staged, Some(Path::new("/test"))) {
+                    Ok(()) => break,
+                    Err(e) if attempt < 2 && e.to_string().contains("(os error 26)") => {
+                        assert!(same(&exe.metadata().unwrap(), &original));
+                        thread::sleep(Duration::from_millis(20));
+                        fs::hard_link(&script, &stage).unwrap();
+                    }
+                    Err(e) => panic!("swap failed: {e}"),
+                }
+            }
             assert!(same(&exe.metadata().unwrap(), &staged));
             assert!(!exe.with_added_extension("update-old").exists());
         });

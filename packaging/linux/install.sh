@@ -75,9 +75,21 @@ enter_app() {
     fi
 }
 
+enter_installation() {
+    enter_app
+    if [ -L .installed ] || [ ! -f .installed ] || [ "$(cat .installed)" != "$app_id" ]; then
+        printf 'No private MAX installation found at %s\n' "$app" >&2
+        exit 1
+    fi
+}
+
 # Public paths are links only. Never follow a conflicting link or replace a file.
+links_to() {
+    [ -L "$1" ] && [ "$(readlink -n -- "$1" && printf .)" = "$2." ]
+}
+
 remove_link() {
-    if [ -L "$1" ] && [ "$(readlink -n -- "$1" && printf .)" = "$2." ]; then
+    if links_to "$1" "$2"; then
         rm -- "$1"
     fi
 }
@@ -88,6 +100,9 @@ case $#:$* in
         for path in "$launcher" "$desktop" "$icon" "$app"; do
             if [ -e "$path" ] || [ -L "$path" ]; then
                 printf 'Cannot install MAX. Path already exists: %s\n' "$path" >&2
+                if links_to "$launcher" "$binary" && (enter_installation) 2>/dev/null; then
+                    printf 'To reinstall MAX, run ./install.sh --uninstall first.\n' >&2
+                fi
                 exit 1
             fi
         done
@@ -104,11 +119,7 @@ case $#:$* in
         printf 'Installed Multi-Agent Explorer in %s\n' "$prefix"
         ;;
     1:--uninstall)
-        enter_app
-        if [ -L .installed ] || [ ! -f .installed ] || [ "$(cat .installed)" != "$app_id" ]; then
-            printf 'No private MAX installation found at %s\n' "$app" >&2
-            exit 1
-        fi
+        enter_installation
         remove_link "$launcher" "$binary"
         remove_link "$desktop" "$app/$app_id.desktop"
         remove_link "$icon" "$app/$app_id.png"

@@ -170,6 +170,11 @@ impl Updater {
                         widgets::dialog_title(ui, icons::UPDATE, theme::ACCENT, "Updating MAX");
                         ui.add_space(theme::S4);
                         progress_view(ui, *progress);
+                        #[cfg(target_os = "linux")]
+                        {
+                            ui.add_space(theme::S3);
+                            text(ui, "You can close this window when the update finishes.");
+                        }
                     }
                     Stage::Failed(error) => {
                         widgets::dialog_title(ui, icons::ALERT, theme::FAILED, "Update failed");

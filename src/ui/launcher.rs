@@ -31,11 +31,13 @@ type PickResult = Result<Option<PathBuf>, &'static str>;
 #[cfg(target_os = "linux")]
 fn linux_pick_result(folder: Option<PathBuf>) -> PickResult {
     // rfd returns None for both cancellation and failure of both backends.
-    let works = |program: &str, args: &[&str]| {
-        std::process::Command::new(program)
-            .args(args)
-            .output()
-            .is_ok_and(|out| out.status.success())
+    let mut portal_probed = false;
+    let mut works = |program: &str, args: &[&str]| {
+        let Ok(out) = std::process::Command::new(program).args(args).output() else {
+            return false;
+        };
+        portal_probed |= program != "zenity";
+        out.status.success()
     };
     if folder.is_some()
         || works("zenity", &["--version"])
@@ -68,6 +70,11 @@ fn linux_pick_result(folder: Option<PathBuf>) -> PickResult {
                 "version",
             ],
         )
+        // A minimal desktop can have a working portal without either probe tool.
+        // With a session bus and no way to query it, allow a silent cancellation.
+        || (!portal_probed
+            && (env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some_and(|s| !s.is_empty())
+                || env::var_os("XDG_RUNTIME_DIR").is_some_and(|dir| Path::new(&dir).join("bus").exists())))
     {
         Ok(folder)
     } else {

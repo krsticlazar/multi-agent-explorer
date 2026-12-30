@@ -32,6 +32,10 @@ check_platform() {
             cargo clippy --locked --target "$1" --all-targets -- -D warnings || status=$?
             printf "\n==> %s tests\n" "$1"
             cargo test --locked --target "$1" || status=$?
+            if [ "$1" = x86_64-unknown-linux-gnu ]; then
+                printf "\n==> Linux installer tests\n"
+                sh tests/linux-install.sh || status=$?
+            fi
             exit "$status"
         ' check "$target"
 }

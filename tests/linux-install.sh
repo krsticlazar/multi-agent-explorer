@@ -15,7 +15,9 @@ cp assets/icon.png "$root/$id.png"
 cp /bin/true "$root/max"
 mkdir -p "${launcher%/*}"
 printf 'foreign' > "$launcher"
-if "$root/install.sh"; then exit 1; fi
+if "$root/install.sh" 2>"$root/error"; then exit 1; fi
+grep -F 'Path already exists' "$root/error"
+if grep -F -- '--uninstall' "$root/error"; then exit 1; fi
 if "$root/install.sh" --uninstall; then exit 1; fi
 test "$(cat "$launcher")" = foreign
 test ! -e "$app"
@@ -26,6 +28,8 @@ test "$(readlink "$launcher")" = missing
 rm "$launcher"
 
 "$root/install.sh"
+if "$root/install.sh" 2>"$root/error"; then exit 1; fi
+grep -F -- './install.sh --uninstall' "$root/error"
 test "$(stat -c %a "$app")" = 700
 test "$(stat -c %a "${launcher%/*}")" = 775
 test "$(readlink "$launcher")" = "$app/max"
