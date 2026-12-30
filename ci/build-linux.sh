@@ -21,21 +21,19 @@ if [[ -e $dist_dir/linux || -L $dist_dir/linux ]]; then
 fi
 mkdir -p -- "$dist_dir"
 
-worktree_key=$(printf '%s' "$repo_dir" | sha256sum)
-worktree_key=${worktree_key%% *}
 image=localhost/max-ci-linux:latest
 printf 'Commit: %s\n' "$commit"
 podman build --file "$repo_dir/ci/Containerfile.linux" --tag "$image" "$repo_dir/ci"
 
-# Use the same build cache as ci/check.sh and keep the source mount read-only.
+# Keep release dependencies, Cargo configuration and artifacts out of writable CI caches.
 podman run --rm -i --security-opt label=disable \
     --volume "$repo_dir:/workspace:ro" --volume "$dist_dir:/dist" \
-    --volume max-ci-linux-cache:/cache \
-    --env CARGO_HOME=/cache/cargo --env "CARGO_TARGET_DIR=/cache/target/$worktree_key" \
     --workdir /workspace "$image" bash -s <<'BUILD'
 set -euo pipefail
 XDG_CONFIG_HOME=$(mktemp -d)
-export XDG_CONFIG_HOME
+CARGO_HOME=$(mktemp -d)
+CARGO_TARGET_DIR=$(mktemp -d)
+export XDG_CONFIG_HOME CARGO_HOME CARGO_TARGET_DIR
 rustc --version
 
 target=x86_64-unknown-linux-gnu

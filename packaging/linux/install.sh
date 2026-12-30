@@ -3,7 +3,9 @@ set -eu
 
 app_id=io.github.krsticlazar.MultiAgentExplorer
 prefix="${HOME:?Set HOME to your user home}/.local"
-binary="$prefix/bin/max"
+app="$prefix/lib/$app_id"
+binary="$app/max"
+launcher="$prefix/bin/max"
 desktop="$prefix/share/applications/$app_id.desktop"
 icon="$prefix/share/icons/hicolor/256x256/apps/$app_id.png"
 
@@ -64,18 +66,55 @@ check_runtime() {
     fi
 }
 
+# Keep private operations relative to the same directory even if a parent moves.
+enter_app() {
+    if [ -L "$app" ] || ! cd -P -- "$app" ||
+       [ "$(stat -c '%u:%a' .)" != "$(id -u):700" ]; then
+        printf 'No private MAX installation found at %s\n' "$app" >&2
+        exit 1
+    fi
+}
+
+# Public paths are links only. Never follow a conflicting link or replace a file.
+remove_link() {
+    if [ -L "$1" ] && [ "$(readlink -n -- "$1" && printf .)" = "$2." ]; then
+        rm -- "$1"
+    fi
+}
+
 case $#:$* in
     0:)
         source_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
-        install -D -m 755 -- "$source_dir/max" "$binary"
-        install -D -m 644 -- "$source_dir/$app_id.desktop" "$desktop"
-        install -D -m 644 -- "$source_dir/$app_id.png" "$icon"
-        check_runtime "$binary"
+        for path in "$launcher" "$desktop" "$icon" "$app"; do
+            if [ -e "$path" ] || [ -L "$path" ]; then
+                printf 'Cannot install MAX. Path already exists: %s\n' "$path" >&2
+                exit 1
+            fi
+        done
+        mkdir -p -- "$prefix/lib" "$prefix/bin" "${desktop%/*}" "${icon%/*}"
+        mkdir -m 700 -- "$app"
+        enter_app
+        printf '%s\n' "$app_id" > .installed
+        install -m 755 -- "$source_dir/max" ./max
+        install -m 644 -- "$source_dir/$app_id.desktop" "$source_dir/$app_id.png" .
+        ln -sT -- "$binary" "$launcher"
+        ln -sT -- "$app/$app_id.desktop" "$desktop"
+        ln -sT -- "$app/$app_id.png" "$icon"
+        check_runtime ./max
         printf 'Installed Multi-Agent Explorer in %s\n' "$prefix"
         ;;
     1:--uninstall)
-        rm -f -- "$binary" "$desktop" "$icon" \
-            "${binary}.update-lock" "${binary}.update-old" "${binary}.update-new"
+        enter_app
+        if [ -L .installed ] || [ ! -f .installed ] || [ "$(cat .installed)" != "$app_id" ]; then
+            printf 'No private MAX installation found at %s\n' "$app" >&2
+            exit 1
+        fi
+        remove_link "$launcher" "$binary"
+        remove_link "$desktop" "$app/$app_id.desktop"
+        remove_link "$icon" "$app/$app_id.png"
+        rm -f -- max "$app_id.desktop" "$app_id.png" .installed \
+            max.update-lock max.update-old max.update-new
+        rmdir -- "$app"
         printf 'Uninstalled Multi-Agent Explorer from %s\n' "$prefix"
         ;;
     *)

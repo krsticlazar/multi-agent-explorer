@@ -33,10 +33,12 @@ pub fn after_first_frame(_: bool) -> Option<fn()> {
     None
 }
 
+#[cfg(any(windows, test))]
+use std::fs;
 use std::{fmt, path::Path};
 #[cfg(any(windows, target_os = "linux"))]
 use std::{
-    fs::{self, File},
+    fs::File,
     io::{Read, Write},
     time::Duration,
 };
@@ -413,7 +415,7 @@ pub fn install(
 }
 
 /// Downloads and verifies the release exe into `staging`; on any failure `staging` is removed.
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(windows)]
 fn download(
     endpoints: &Endpoints,
     release: &Release,
@@ -1012,9 +1014,16 @@ mod tests {
             let staging = dir.join("max.exe.update-new");
             fs::write(&staging, b"leftover").unwrap();
             let steps = RefCell::new(Vec::new());
-            let result = download(&endpoints_at(&origin, key), &release, &staging, &|p| {
-                steps.borrow_mut().push(p)
-            });
+            let endpoints = endpoints_at(&origin, key);
+            let progress = |p| steps.borrow_mut().push(p);
+            #[cfg(windows)]
+            let result = download(&endpoints, &release, &staging, &progress);
+            #[cfg(target_os = "linux")]
+            let result = linux::stage_verified(&staging, |file| {
+                fetch_verified(&endpoints, &release, file, &progress).map_err(std::io::Error::other)
+            })
+            .map(|_| ())
+            .map_err(|error| error.to_string());
             let kept = staging.exists();
             if kept {
                 assert_eq!(fs::read(&staging).unwrap(), PAYLOAD);

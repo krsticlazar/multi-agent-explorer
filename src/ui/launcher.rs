@@ -25,6 +25,58 @@ const NEW_WINDOW: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
 /// list. A window too low for that scrolls the whole start page.
 const MIN_ROWS_HEIGHT: f32 = 80.0;
 
+#[cfg(target_os = "linux")]
+type PickResult = Result<Option<PathBuf>, &'static str>;
+
+#[cfg(target_os = "linux")]
+fn linux_pick_result(folder: Option<PathBuf>) -> PickResult {
+    // rfd returns None for both cancellation and failure of both backends.
+    let works = |program: &str, args: &[&str]| {
+        std::process::Command::new(program)
+            .args(args)
+            .output()
+            .is_ok_and(|out| out.status.success())
+    };
+    if folder.is_some()
+        || works("zenity", &["--version"])
+        || works(
+            "gdbus",
+            &[
+                "call",
+                "--session",
+                "--timeout",
+                "3",
+                "--dest",
+                "org.freedesktop.portal.Desktop",
+                "--object-path",
+                "/org/freedesktop/portal/desktop",
+                "--method",
+                "org.freedesktop.DBus.Properties.Get",
+                "org.freedesktop.portal.FileChooser",
+                "version",
+            ],
+        )
+        || works(
+            "busctl",
+            &[
+                "--user",
+                "--timeout=3s",
+                "get-property",
+                "org.freedesktop.portal.Desktop",
+                "/org/freedesktop/portal/desktop",
+                "org.freedesktop.portal.FileChooser",
+                "version",
+            ],
+        )
+    {
+        Ok(folder)
+    } else {
+        Err(
+            "Could not open the folder picker. Install Zenity or enable the desktop portal file chooser.",
+        )
+    }
+}
+
 /// Top-level window: the menu bar, the saved workspace list, and at most one open dashboard.
 /// Closing a dashboard drops its `App`, which ends its scanner thread on the next send.
 pub struct Launcher {
@@ -40,7 +92,7 @@ pub struct Launcher {
     open: Option<App>,
     error: Option<String>,
     #[cfg(target_os = "linux")]
-    folder_picker: Option<mpsc::Receiver<(bool, Option<PathBuf>)>>,
+    folder_picker: Option<mpsc::Receiver<(bool, PickResult)>>,
     title: String,
     icon: Option<egui::TextureHandle>,
     /// OS backdrop (Mica) shows through the translucent canvas.
@@ -176,7 +228,7 @@ impl Launcher {
                 .pick_folder()
         };
         #[cfg(target_os = "linux")]
-        self.start_pick(open, pick_folder);
+        self.start_pick(open, move || linux_pick_result(pick_folder()));
         #[cfg(not(target_os = "linux"))]
         self.finish_pick(open, pick_folder());
     }
@@ -185,7 +237,7 @@ impl Launcher {
     fn start_pick(
         &mut self,
         open: bool,
-        pick_folder: impl FnOnce() -> Option<PathBuf> + Send + 'static,
+        pick_folder: impl FnOnce() -> PickResult + Send + 'static,
     ) {
         if self.folder_picker.is_some() {
             return;
@@ -210,7 +262,10 @@ impl Launcher {
         match picker.try_recv() {
             Ok((open, folder)) => {
                 self.folder_picker = None;
-                self.finish_pick(open, folder);
+                match folder {
+                    Ok(folder) => self.finish_pick(open, folder),
+                    Err(message) => self.error = Some(message.into()),
+                }
             }
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.folder_picker = None;
@@ -833,7 +888,7 @@ mod tests {
         launcher.start_pick(true, move || {
             started.send(thread::current().id()).unwrap();
             dismiss.recv_timeout(timeout).unwrap();
-            None
+            Ok(None)
         });
         assert_ne!(running.recv_timeout(timeout).unwrap(), ui_thread);
         launcher.receive_pick();

@@ -2,7 +2,7 @@
 Type=Application
 Name=Multi-Agent Explorer
 Comment=Monitor Claude Code and Codex sessions
-Exec=/bin/sh -c "exec \\"\\$HOME/.local/bin/max\\""
+Exec=/bin/sh -c "exec \\"\\$HOME/.local/lib/io.github.krsticlazar.MultiAgentExplorer/max\\""
 Icon=io.github.krsticlazar.MultiAgentExplorer
 Terminal=false
 Categories=Development;

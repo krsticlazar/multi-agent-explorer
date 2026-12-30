@@ -99,7 +99,9 @@ fn protected_roots(reopen: Option<&Path>) -> io::Result<Vec<PathBuf>> {
     let mut roots = vec![home.join(".claude"), home.join(".codex")];
     roots.extend(crate::claude::claude_home());
     roots.extend(crate::codex::codex_home());
-    roots.extend(reopen.map(Path::to_owned));
+    if let Some(root) = reopen {
+        roots.extend(crate::proc::worktree_roots(root));
+    }
 
     // The launcher can update from the workspace list with no dashboard open.
     let list = crate::platform::config_dir()
@@ -113,7 +115,7 @@ fn protected_roots(reopen: Option<&Path>) -> io::Result<Vec<PathBuf>> {
                 text.lines()
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .map(PathBuf::from),
+                    .flat_map(|s| crate::proc::worktree_roots(Path::new(s))),
             );
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -189,8 +191,8 @@ fn remove_regular(path: &Path) -> io::Result<()> {
     }
 }
 
-fn safe_directory_mode(mode: u32, directory_gid: u32, process_gid: u32) -> bool {
-    mode & 0o002 == 0 && (mode & 0o020 == 0 || directory_gid == process_gid)
+fn safe_directory_mode(mode: u32) -> bool {
+    mode & 0o022 == 0
 }
 
 pub(super) fn install_at(
@@ -214,9 +216,7 @@ pub(super) fn install_at(
         let dir = File::open(parent)?;
         let metadata = dir.metadata()?;
         let process = fs::metadata("/proc/self")?;
-        if metadata.uid() != process.uid()
-            || !safe_directory_mode(metadata.mode(), metadata.gid(), process.gid())
-        {
+        if metadata.uid() != process.uid() || !safe_directory_mode(metadata.mode()) {
             return Err(io::Error::other(
                 "move MAX to a directory you own with permissions 0755 or 0700",
             ));
@@ -247,7 +247,7 @@ pub(super) fn install_at(
     install().map_err(|e| format!("MAX could not install the update: {e}"))
 }
 
-fn stage_verified(
+pub(super) fn stage_verified(
     stage: &Path,
     download: impl FnOnce(File) -> io::Result<()>,
 ) -> io::Result<Metadata> {
@@ -351,10 +351,54 @@ mod tests {
 
     #[test]
     fn directory_write_permissions() {
-        assert!(safe_directory_mode(0o755, 2000, 1000));
-        assert!(safe_directory_mode(0o775, 1000, 1000));
-        assert!(!safe_directory_mode(0o775, 2000, 1000));
-        assert!(!safe_directory_mode(0o777, 1000, 1000));
+        assert!(safe_directory_mode(0o755));
+        assert!(safe_directory_mode(0o700));
+        assert!(!safe_directory_mode(0o775));
+        assert!(!safe_directory_mode(0o757));
+        assert!(!safe_directory_mode(0o777));
+    }
+
+    #[test]
+    fn linked_worktree_outside_reopened_project_is_protected() {
+        // Isolate PATH and the workspace list from the other tests.
+        if let Some(dir) = env::var_os("MAX_TEST_WORKTREES").map(PathBuf::from) {
+            let main = dir.join("main");
+            let linked = dir.join("linked");
+            let roots = protected_roots(Some(&main)).unwrap();
+            assert!(check_location(&linked, &roots).is_err());
+            assert!(check_location(&dir, &roots).is_ok());
+            let list = dir.join("config/max/workspaces.txt");
+            File::create_new(list)
+                .unwrap()
+                .write_all(main.as_os_str().as_encoded_bytes())
+                .unwrap();
+            assert!(check_location(&linked, &protected_roots(None).unwrap()).is_err());
+            return;
+        }
+        with_install(|exe| {
+            let dir = exe.parent().unwrap();
+            for name in ["main", "linked", "config", "config/max"] {
+                fs::create_dir(dir.join(name)).unwrap();
+            }
+            let git = dir.join("git");
+            fs::write(
+                &git,
+                r#"#!/bin/sh
+printf 'worktree %s\0worktree %s/linked\0' "$PWD" "$MAX_TEST_WORKTREES"
+"#,
+            )
+            .unwrap();
+            fs::set_permissions(git, Permissions::from_mode(0o700)).unwrap();
+            let status = Command::new(env::current_exe().unwrap())
+                .arg("--exact")
+                .arg(std::thread::current().name().unwrap())
+                .env("MAX_TEST_WORKTREES", dir)
+                .env("PATH", dir)
+                .env("XDG_CONFIG_HOME", dir.join("config"))
+                .status()
+                .unwrap();
+            assert!(status.success());
+        });
     }
 
     #[test]

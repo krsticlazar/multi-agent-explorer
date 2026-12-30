@@ -198,11 +198,20 @@ impl Processes {
             |record| {
                 let process = system.process(Pid::from_u32(record.pid))?;
                 #[cfg(target_os = "linux")]
-                let ticks = record
+                if process.status() == sysinfo::ProcessStatus::Zombie {
+                    return Some(ProcState::Dead);
+                }
+                #[cfg(target_os = "linux")]
+                let ticks = match record
                     .pid_domain
                     .as_ref()
                     .zip(record.proc_start.as_ref())
-                    .and_then(|_| crate::platform::start_ticks(record.pid));
+                    .and_then(|_| crate::platform::start_ticks(record.pid))
+                {
+                    Some(crate::platform::ProcessStart::Zombie) => return Some(ProcState::Dead),
+                    Some(crate::platform::ProcessStart::Ticks(ticks)) => Some(ticks),
+                    None => None,
+                };
                 Some(claude_start_state(
                     record,
                     process.start_time(),

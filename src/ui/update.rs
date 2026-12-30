@@ -93,12 +93,7 @@ impl Updater {
         }
         // The updater must stay alive to roll back an unconfirmed start.
         #[cfg(target_os = "linux")]
-        if matches!(
-            self.stage,
-            Stage::Installing(Progress::PreparingRestart | Progress::Updating)
-        ) && self.install.is_some()
-            && ctx.input(|i| i.viewport().close_requested())
-        {
+        if self.install.is_some() && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
     }
@@ -201,6 +196,11 @@ impl Updater {
     }
 
     fn start(&mut self, ctx: &egui::Context, release: Release, reopen: Option<PathBuf>) {
+        // A close can also arrive on the frame that starts the worker, after poll.
+        #[cfg(target_os = "linux")]
+        if ctx.input(|i| i.viewport().close_requested()) {
+            return;
+        }
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         self.stage = Stage::Installing(Progress::Downloading {
@@ -294,6 +294,44 @@ fn transferred(done: u64, total: Option<u64>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn close_waits_for_worker_even_when_progress_lags_behind_swap() {
+        let ctx = egui::Context::default();
+        let mut updater = Updater::new(&ctx, false);
+        let (tx, rx) = mpsc::channel();
+        updater.install = Some(rx);
+        let mut close = || {
+            let mut input = egui::RawInput::default();
+            input
+                .viewports
+                .get_mut(&egui::ViewportId::ROOT)
+                .unwrap()
+                .events
+                .push(egui::ViewportEvent::Close);
+            let output = ctx.run_logic(&input, |ctx| updater.poll(ctx));
+            output
+                .viewport_commands
+                .into_values()
+                .flatten()
+                .any(|cmd| matches!(cmd, egui::ViewportCommand::CancelClose))
+        };
+        for step in [
+            Progress::Downloading {
+                done: 0,
+                total: None,
+            },
+            Progress::Verifying,
+            Progress::PreparingRestart,
+            Progress::Updating,
+        ] {
+            tx.send(Msg::Progress(step)).unwrap();
+            assert!(close());
+        }
+        tx.send(Msg::Done(Err("rolled back".into()))).unwrap();
+        assert!(!close());
+    }
 
     #[test]
     fn sizes_use_mb_from_one_mb_up_and_kb_below() {

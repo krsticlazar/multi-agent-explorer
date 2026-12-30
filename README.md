@@ -32,17 +32,23 @@ On Debian and Ubuntu, install `libgl1-mesa-dri` if you use Mesa software renderi
 
 For the file chooser, use `xdg-desktop-portal` with a backend that provides the file chooser for your desktop, or use `zenity`. Opening links requires `xdg-utils` for `xdg-open`.
 
-Download `max-<ver>-linux-x86_64.tar.gz` and `SHA256SUMS.txt` from the same Linux release. Run these commands in the download directory, replacing `<ver>` with the version you downloaded.
+Install Minisign. Download `max-<ver>-linux-x86_64.tar.gz`, `SHA256SUMS.txt` and `SHA256SUMS.txt.minisig` from the same Linux release into a new empty directory. In that directory, replace `<ver>` below with the version you downloaded. The commands verify the manifest with MAX's trusted public key and require exactly one checksum for your archive before extracting it.
 
 ```sh
 ver='<ver>'
-sha256sum --check --ignore-missing SHA256SUMS.txt &&
-tar -xzf "max-$ver-linux-x86_64.tar.gz" &&
+archive="max-$ver-linux-x86_64.tar.gz"
+minisign -Vm SHA256SUMS.txt -P 'RWRCp+EsSJNILUv+XQdDZzlxg2NHM1sLlbiN2PY2HqczGlOSHMjyhM22' &&
+entry=$(awk -v file="$archive" '
+    substr($0, 65) == " *" file || substr($0, 65) == "  " file { print; count++ }
+    END { if (count != 1) exit 1 }
+' SHA256SUMS.txt) &&
+printf '%s\n' "$entry" | sha256sum --check --strict - &&
+tar -xzf "$archive" &&
 cd "max-$ver-linux-x86_64" &&
 ./install.sh
 ```
 
-Open **Multi-Agent Explorer** from your applications menu or run `~/.local/bin/max`. The installer puts the binary, launcher and icon under `~/.local` and warns if it cannot resolve runtime libraries for your session. Run `./install.sh --uninstall` from the extracted folder to remove the binary, launcher, icon and any leftover updater files (`max.update-lock`, `max.update-old` and `max.update-new`). Your saved workspace list stays in place.
+Open **Multi-Agent Explorer** from your applications menu or run `~/.local/bin/max`. The installer creates a private `~/.local/lib/io.github.krsticlazar.MultiAgentExplorer` directory and links the command, desktop entry and icon under `~/.local`. It refuses existing paths and warns if it cannot resolve runtime libraries for your session. Run `./install.sh --uninstall` from the extracted folder to remove the binary, launcher, icon and any leftover updater files (`max.update-lock`, `max.update-old` and `max.update-new`). Your saved workspace list stays in place.
 
 ## What you see
 
