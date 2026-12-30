@@ -98,6 +98,8 @@ enum Transcript {
 struct Tail {
     transcript: Transcript,
     first_cwd: Option<String>,
+    #[cfg(target_os = "linux")]
+    canonical_cwd: Option<PathBuf>,
     continuity: crate::store::Continuity,
     read: Source,
     polled: Option<crate::store::Stamp>,
@@ -114,12 +116,34 @@ impl Tail {
         Self {
             transcript,
             first_cwd: None,
+            #[cfg(target_os = "linux")]
+            canonical_cwd: None,
             continuity: Default::default(),
             read: Source::default(),
             polled: None,
             offset: 0,
             modified: None,
         }
+    }
+
+    fn matches_roots(&self, roots: &HashSet<PathBuf>) -> bool {
+        self.first_cwd.as_deref().is_none_or(|cwd| {
+            #[cfg(target_os = "linux")]
+            if self
+                .canonical_cwd
+                .as_deref()
+                .and_then(Path::to_str)
+                .is_some_and(|canonical| matches_root(canonical, roots))
+            {
+                return true;
+            }
+            matches_root(cwd, roots)
+        })
+    }
+
+    #[cfg(target_os = "linux")]
+    fn refresh_canonical_cwd(&mut self) {
+        self.canonical_cwd = self.first_cwd.as_deref().and_then(canonical_cwd);
     }
 
     fn update(&mut self, home: &Path, path: &Path, roots: &HashSet<PathBuf>) -> Option<Session> {
@@ -134,11 +158,7 @@ impl Tail {
             *self = Self::new(provider, path);
             self.continuity = continuity;
         }
-        if self
-            .first_cwd
-            .as_deref()
-            .is_some_and(|cwd| !matches_root(cwd, roots))
-        {
+        if !self.matches_roots(roots) {
             return None;
         }
         self.modified = metadata.modified().ok();
@@ -147,7 +167,8 @@ impl Tail {
             file.read_meta(home, path, &self.read);
         }
         if metadata.len() > self.offset && self.polled != self.continuity.stamp {
-            self.read.check(tail_lines(path, &mut self.offset, |line| {
+            let mut offset = self.offset;
+            let result = tail_lines(path, &mut offset, |line| {
                 let cwd = match &mut self.transcript {
                     Transcript::Claude(file) => {
                         file.feed(line);
@@ -160,18 +181,15 @@ impl Tail {
                 };
                 if self.first_cwd.is_none() {
                     self.first_cwd = cwd.filter(|cwd| !cwd.is_empty()).map(str::to_owned);
-                    return self
-                        .first_cwd
-                        .as_deref()
-                        .is_none_or(|cwd| matches_root(cwd, roots));
+                    #[cfg(target_os = "linux")]
+                    self.refresh_canonical_cwd();
+                    return self.matches_roots(roots);
                 }
                 true
-            }))?;
-            if self
-                .first_cwd
-                .as_deref()
-                .is_none_or(|cwd| matches_root(cwd, roots))
-            {
+            });
+            self.offset = offset;
+            self.read.check(result)?;
+            if self.matches_roots(roots) {
                 self.polled = self.continuity.stamp;
             }
         }
@@ -180,7 +198,7 @@ impl Tail {
             Transcript::Codex(file) => file.session()?,
         };
         match self.first_cwd.as_deref() {
-            Some(cwd) if matches_root(cwd, roots) => Some(session),
+            Some(_) if self.matches_roots(roots) => Some(session),
             None if session.provider == Provider::Claude && session.parent_id.is_some() => {
                 Some(session)
             }
@@ -420,7 +438,7 @@ impl Scanner {
                 record
                     .cwd
                     .as_deref()
-                    .is_some_and(|cwd| matches_root(cwd, &self.roots))
+                    .is_some_and(|cwd| matches_live_root(cwd, &self.roots))
             }) else {
                 continue;
             };
@@ -580,13 +598,11 @@ fn update_all<'a>(
     roots: &HashSet<PathBuf>,
 ) -> Vec<(&'a mut Tail, Option<Session>)> {
     let workers = thread::available_parallelism().map_or(1, |n| n.get().min(4));
-    let queue = Mutex::new(files.iter_mut().filter(|(_, tail)| {
-        others
-            || tail
-                .first_cwd
-                .as_deref()
-                .is_none_or(|cwd| matches_root(cwd, roots))
-    }));
+    let queue = Mutex::new(
+        files
+            .iter_mut()
+            .filter(|(_, tail)| others || tail.matches_roots(roots)),
+    );
     let work = || {
         let mut done = Vec::new();
         loop {
@@ -597,6 +613,10 @@ fn update_all<'a>(
                 Transcript::Claude(_) => claude_home,
                 Transcript::Codex(_) => codex_home,
             };
+            #[cfg(target_os = "linux")]
+            if others {
+                tail.refresh_canonical_cwd();
+            }
             let session = home.and_then(|home| tail.update(home, path, roots));
             done.push((tail, session));
         }
@@ -665,6 +685,26 @@ fn nest_agents(
 
 fn matches_root(cwd: &str, roots: &HashSet<PathBuf>) -> bool {
     roots.iter().any(|root| path_within(cwd, root))
+}
+
+#[cfg(target_os = "linux")]
+fn canonical_cwd(cwd: &str) -> Option<PathBuf> {
+    let path = Path::new(cwd);
+    if !path.is_absolute() {
+        return None;
+    }
+    path.canonicalize().ok()
+}
+
+fn matches_live_root(cwd: &str, roots: &HashSet<PathBuf>) -> bool {
+    let matches = matches_root(cwd, roots);
+    #[cfg(target_os = "linux")]
+    let matches = matches
+        || canonical_cwd(cwd)
+            .as_deref()
+            .and_then(Path::to_str)
+            .is_some_and(|canonical| matches_root(canonical, roots));
+    matches
 }
 
 fn merge_task<'a>(
@@ -758,14 +798,28 @@ fn match_terminals(
     let eligible = |s: &Session, dir: &Path| {
         cli.contains(&s.id)
             && s.parent_id.is_none()
-            && s.cwd
-                .as_deref()
-                .zip(dir.to_str())
-                .is_some_and(|(cwd, path)| {
-                    path_within(cwd, dir) && path_within(path, Path::new(cwd))
-                })
+            && s.cwd.as_deref().is_some_and(|cwd| {
+                let same = dir
+                    .to_str()
+                    .is_some_and(|path| path_within(cwd, dir) && path_within(path, Path::new(cwd)));
+                #[cfg(target_os = "linux")]
+                let same = same || canonical_cwd(cwd).as_deref() == Some(dir);
+                same
+            })
     };
     let mut terminals: HashMap<&Path, usize> = HashMap::new();
+    #[cfg(target_os = "linux")]
+    let normalized = cwds
+        .iter()
+        .map(|(dir, name)| {
+            (
+                dir.canonicalize().unwrap_or_else(|_| dir.clone()),
+                name.clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    #[cfg(target_os = "linux")]
+    let cwds = &normalized;
     for (dir, name) in cwds {
         if let Some(name) = name {
             let mut matches = names.iter().filter(|(_, value)| *value == name);
@@ -898,6 +952,77 @@ mod tests {
 
     fn fixture_roots() -> HashSet<PathBuf> {
         HashSet::from([PathBuf::from(r"C:\proj\demo")])
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn scanning_a_symlinked_project_keeps_logical_cwds_and_deduplicates_threads() {
+        use serde_json::json;
+        use std::os::unix::fs::symlink;
+
+        let home = std::env::temp_dir().join(format!("max-symlink-scan-{}", std::process::id()));
+        fs::create_dir(&home).unwrap();
+        let project = home.canonicalize().unwrap().join("project");
+        let alias = home.join("alias");
+        let other = home.join("project-other");
+        let claude = home.join("claude");
+        let codex = home.join("codex");
+        let day = codex.join("sessions/2026/01/01");
+        for path in [
+            project.join("sub"),
+            other.clone(),
+            claude.join("sessions"),
+            day.clone(),
+        ] {
+            fs::create_dir_all(path).unwrap();
+        }
+        symlink(&project, &alias).unwrap();
+        let logical_cwd = alias.join("sub");
+        let physical_cwd = project.join("sub");
+        for (pid, id, cwd) in [
+            (101, "logical", &logical_cwd),
+            (102, "physical", &physical_cwd),
+            (103, "outside", &other),
+        ] {
+            let live = json!({"pid": pid, "sessionId": id, "cwd": cwd, "pidDomain": "linux:machine:pid:[1]", "procStart": "1234"});
+            fs::write(
+                claude.join(format!("sessions/{pid}.json")),
+                live.to_string(),
+            )
+            .unwrap();
+        }
+        let records = claude::read_live(&claude, &Source::default());
+        assert_eq!(records.len(), 3);
+        assert!(
+            records
+                .iter()
+                .all(|record| record.pid_domain.as_deref() == Some("linux:machine:pid:[1]"))
+        );
+        for (second, cwd) in [("00", &physical_cwd), ("01", &logical_cwd)] {
+            let timestamp = format!("2026-01-01T00:00:{second}Z");
+            let meta = json!({"type": "session_meta", "timestamp": timestamp,
+                "payload": {"id": "thread", "cwd": cwd, "source": "cli"}});
+            fs::write(
+                day.join(format!("rollout-2026-01-01T00-00-{second}-thread.jsonl")),
+                format!("{meta}\n"),
+            )
+            .unwrap();
+        }
+
+        for root in [&alias, &project] {
+            let mut scanner = Scanner::with_homes(root, Some(claude.clone()), Some(codex.clone()));
+            scanner.roots = scanner.refresh_roots();
+            let processes = Processes::synthetic(true, vec![(physical_cwd.clone(), None)]);
+            let rows = scanner.snapshot(&processes, Instant::now());
+            assert_eq!(&scanner.project_root, root);
+            assert_eq!(rows.len(), 3);
+            let find = |id| rows.iter().find(|session| session.id == id).unwrap();
+            assert_eq!(find("logical").cwd.as_deref(), logical_cwd.to_str());
+            assert_eq!(find("physical").cwd.as_deref(), physical_cwd.to_str());
+            assert_eq!(find("thread").cwd.as_deref(), logical_cwd.to_str());
+            assert_eq!(find("thread").proc_state, ProcState::Alive);
+        }
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

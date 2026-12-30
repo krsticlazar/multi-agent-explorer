@@ -21,6 +21,8 @@ pub struct Tracking {
 #[derive(Default)]
 pub struct Processes {
     system: Option<System>,
+    #[cfg(target_os = "linux")]
+    pid_domain: Option<String>,
     #[cfg(test)]
     synthetic_sampled: bool,
     pids: HashMap<String, u32>,
@@ -60,40 +62,56 @@ impl Processes {
             .filter(|process| agent_process(process.name()))
             .map(|process| process.pid())
             .collect();
-        system.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&targets),
-            false,
-            basic
-                .with_cmd(UpdateKind::Always)
-                .with_cwd(UpdateKind::Always),
-        );
+        let details = basic
+            .with_cmd(UpdateKind::Always)
+            .with_cwd(UpdateKind::Always);
+        #[cfg(target_os = "linux")]
+        let details = details.with_exe(UpdateKind::Always);
+        system.refresh_processes_specifics(ProcessesToUpdate::Some(&targets), false, details);
 
         let mut snapshot = Self::default();
-        let tasks_root = normalize(&project_root.join(".runtime/tasks"));
+        #[cfg(target_os = "linux")]
+        {
+            snapshot.pid_domain = crate::platform::pid_domain();
+        }
+        let tasks_root = project_root.join(".runtime/tasks");
+        #[cfg(not(target_os = "linux"))]
+        let tasks_root = normalize(&tasks_root);
         for process in targets.into_iter().filter_map(|pid| system.process(pid)) {
+            let pid = process.pid().as_u32();
+            let args = process.cmd();
+            let cwd = process.cwd();
+            #[cfg(target_os = "linux")]
+            match linux_codex_run(process.name(), process.exe(), args) {
+                Some(CodexRun::Exec(at)) => {
+                    snapshot.add_label(args, process.start_time(), pid);
+                    snapshot.record_exec(pid, &args[at + 1..], cwd, &tasks_root);
+                }
+                Some(CodexRun::Terminal) => snapshot.add_terminal(pid, args, cwd),
+                None => {}
+            }
+            #[cfg(not(target_os = "linux"))]
             if agent_process(process.name()) {
-                if interactive_codex(process.name(), process.cmd()) {
-                    // `codex resume <id>` names its thread; only id-less terminals need cwd matching.
-                    if let Some(id) = resume_id(process.cmd()) {
-                        snapshot.pids.insert(id, process.pid().as_u32());
-                    } else if let Some(cwd) = process.cwd() {
-                        snapshot
-                            .interactive_cwds
-                            .push((cwd.to_path_buf(), resume_name(process.cmd())));
-                    }
+                if interactive_codex(process.name(), args) {
+                    snapshot.add_terminal(pid, args, cwd);
                 } else {
-                    snapshot.add_label(process.cmd(), process.start_time(), process.pid().as_u32());
-                    snapshot.add_exec(
-                        process.pid().as_u32(),
-                        process.cmd(),
-                        process.cwd(),
-                        &tasks_root,
-                    );
+                    snapshot.add_label(args, process.start_time(), pid);
+                    snapshot.add_exec(pid, args, cwd, &tasks_root);
                 }
             }
         }
         snapshot.system = Some(system);
         snapshot
+    }
+
+    fn add_terminal(&mut self, pid: u32, args: &[OsString], cwd: Option<&Path>) {
+        // `codex resume <id>` names its thread; only id-less terminals need cwd matching.
+        if let Some(id) = resume_id(args) {
+            self.pids.insert(id, pid);
+        } else if let Some(cwd) = cwd {
+            self.interactive_cwds
+                .push((cwd.to_path_buf(), resume_name(args)));
+        }
     }
 
     fn add_label(&mut self, args: &[OsString], start: u64, pid: u32) {
@@ -119,6 +137,7 @@ impl Processes {
             .map(|&(.., pid)| pid)
     }
 
+    #[cfg(any(test, not(target_os = "linux")))]
     fn add_exec(&mut self, pid: u32, args: &[OsString], cwd: Option<&Path>, tasks_root: &Path) {
         // Skip the program itself; the arguments of interest follow `exec` or its alias `e`.
         let Some(exec) = args.iter().enumerate().skip(1).position(|(at, arg)| {
@@ -132,7 +151,10 @@ impl Processes {
         }) else {
             return;
         };
-        let args = &args[exec + 2..];
+        self.record_exec(pid, &args[exec + 2..], cwd, tasks_root);
+    }
+
+    fn record_exec(&mut self, pid: u32, args: &[OsString], cwd: Option<&Path>, tasks_root: &Path) {
         if let Some(id) = resume_id(args) {
             self.pids.insert(id, pid);
         }
@@ -169,17 +191,26 @@ impl Processes {
         let Some(system) = &self.system else {
             return ProcState::Unknown;
         };
-        let mut state = ProcState::Dead;
-        for record in records {
-            if let Some(process) = system.process(Pid::from_u32(record.pid)) {
-                match claude_start_state(record, process.start_time()) {
-                    ProcState::Alive => return ProcState::Alive,
-                    ProcState::Unknown => state = ProcState::Unknown,
-                    ProcState::Dead => {}
-                }
-            }
-        }
-        state
+        claude_records_state(
+            records,
+            #[cfg(target_os = "linux")]
+            self.pid_domain.as_deref(),
+            |record| {
+                let process = system.process(Pid::from_u32(record.pid))?;
+                #[cfg(target_os = "linux")]
+                let ticks = record
+                    .pid_domain
+                    .as_ref()
+                    .zip(record.proc_start.as_ref())
+                    .and_then(|_| crate::platform::start_ticks(record.pid));
+                Some(claude_start_state(
+                    record,
+                    process.start_time(),
+                    #[cfg(target_os = "linux")]
+                    ticks,
+                ))
+            },
+        )
     }
 
     /// True when the process list was read, so a missing process means something.
@@ -224,10 +255,40 @@ impl Processes {
     }
 }
 
-fn claude_start_state(record: &LiveRecord, process_seconds: u64) -> ProcState {
+fn claude_records_state(
+    records: &[&LiveRecord],
+    #[cfg(target_os = "linux")] pid_domain: Option<&str>,
+    mut find: impl FnMut(&LiveRecord) -> Option<ProcState>,
+) -> ProcState {
+    let mut state = ProcState::Dead;
+    for record in records {
+        #[cfg(target_os = "linux")]
+        if record.pid_domain.is_some() && record.pid_domain.as_deref() != pid_domain {
+            state = ProcState::Unknown;
+            continue;
+        }
+        match find(record) {
+            Some(ProcState::Alive) => return ProcState::Alive,
+            Some(ProcState::Unknown) => state = ProcState::Unknown,
+            Some(ProcState::Dead) | None => {}
+        }
+    }
+    state
+}
+
+fn claude_start_state(
+    record: &LiveRecord,
+    process_seconds: u64,
+    #[cfg(target_os = "linux")] ticks: Option<u64>,
+) -> ProcState {
+    #[cfg(target_os = "linux")]
+    if let Some(state) = crate::platform::process_start(record, ticks) {
+        return state;
+    }
     if process_seconds == 0 {
         return ProcState::Unknown;
     }
+    #[cfg(not(target_os = "linux"))]
     if let Some(state) = crate::platform::process_start(record, process_seconds) {
         return state;
     }
@@ -250,20 +311,47 @@ fn older_than_one_minute(modified: Option<SystemTime>, wall: SystemTime) -> bool
         .is_some_and(|age| age > Duration::from_secs(60))
 }
 
+#[cfg(target_os = "linux")]
+#[derive(Debug, PartialEq, Eq)]
+enum CodexRun {
+    Terminal,
+    Exec(usize),
+}
+
+#[cfg(target_os = "linux")]
+fn linux_codex_run(name: &OsStr, exe: Option<&Path>, args: &[OsString]) -> Option<CodexRun> {
+    if !agent_process(name) || !crate::platform::codex_cli(exe, args) {
+        return None;
+    }
+    match codex_command(args.split(|arg| arg == "--").next().unwrap_or_default()) {
+        Some((at, "exec" | "e")) => Some(CodexRun::Exec(at)),
+        Some((_, command)) if NONINTERACTIVE.contains(&command) => None,
+        _ => Some(CodexRun::Terminal),
+    }
+}
+
 /// The native `codex` binary running the terminal UI. The npm `node` wrapper is skipped so one
 /// session counts once, and server or exec subcommands are not terminal sessions.
+#[cfg(any(test, not(target_os = "linux")))]
 fn interactive_codex(name: &OsStr, args: &[OsString]) -> bool {
     !args.is_empty()
         && name
             .to_str()
             .is_some_and(|name| matches!(name.to_ascii_lowercase().as_str(), "codex" | "codex.exe"))
-        // The first command word decides; a word after `resume` or `fork` is a name or a prompt.
-        && !args
-            .windows(2)
-            .filter(|pair| !pair[0].to_str().is_some_and(|flag| VALUE_FLAGS.contains(&flag)))
-            .filter_map(|pair| pair[1].to_str())
-            .find(|arg| matches!(*arg, "resume" | "fork") || NONINTERACTIVE.contains(arg))
-            .is_some_and(|arg| NONINTERACTIVE.contains(&arg))
+        && !codex_command(args).is_some_and(|(_, arg)| NONINTERACTIVE.contains(&arg))
+}
+
+fn codex_command(args: &[OsString]) -> Option<(usize, &str)> {
+    // A command word after `resume` or `fork` is a name or a prompt.
+    args.windows(2)
+        .enumerate()
+        .filter(|(_, pair)| {
+            !pair[0]
+                .to_str()
+                .is_some_and(|flag| VALUE_FLAGS.contains(&flag))
+        })
+        .filter_map(|(at, pair)| Some((at + 1, pair[1].to_str()?)))
+        .find(|(_, arg)| matches!(*arg, "resume" | "fork") || NONINTERACTIVE.contains(arg))
 }
 
 /// `codex --help` 0.179.0; `mcp-server` is from older releases.
@@ -339,6 +427,11 @@ fn resume_name(args: &[OsString]) -> Option<String> {
 }
 
 fn agent_process(name: &OsStr) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        crate::platform::codex_name(name)
+    }
+    #[cfg(not(target_os = "linux"))]
     name.to_str().is_some_and(|name| {
         matches!(
             name.to_ascii_lowercase().as_str(),
@@ -360,6 +453,22 @@ fn output_task(cwd: &Path, output: &Path, tasks_root: &Path) -> Option<String> {
         return None;
     }
     let path = normalize(&cwd.join(output));
+    #[cfg(target_os = "linux")]
+    let logical_tasks = normalize(tasks_root);
+    #[cfg(target_os = "linux")]
+    let canonical_tasks;
+    #[cfg(target_os = "linux")]
+    let tasks_root = if path_within(path.to_str()?, &logical_tasks) {
+        &logical_tasks
+    } else {
+        canonical_tasks = tasks_root
+            .parent()?
+            .parent()?
+            .canonicalize()
+            .ok()?
+            .join(".runtime/tasks");
+        &canonical_tasks
+    };
     if !path_within(path.to_str()?, tasks_root) {
         return None;
     }
@@ -385,7 +494,7 @@ pub fn worktree_roots(project_root: &Path) -> HashSet<PathBuf> {
             .find(|path| path.is_file())
     });
     let Some(git) = git else {
-        return HashSet::from([project_root.to_path_buf()]);
+        return worktree_list(project_root, "");
     };
     let mut command = Command::new(git);
     command
@@ -408,15 +517,23 @@ fn worktree_list(project_root: &Path, list: &str) -> HashSet<PathBuf> {
         .filter_map(|field| Some(PathBuf::from(field.strip_prefix("worktree ")?)))
         .filter(|path| path.is_absolute())
         .collect();
-    let same = |path: &Path| {
-        path.to_str()
-            .is_some_and(|path| path_within(path, project_root))
-            && project_root
-                .to_str()
-                .is_some_and(|root| path_within(root, path))
+    #[cfg(target_os = "linux")]
+    let worktrees: HashSet<_> = worktrees
+        .iter()
+        .filter_map(|path| path.canonicalize().ok())
+        .chain(worktrees.iter().cloned())
+        .collect();
+    let same = |path: &Path, root: &Path| {
+        path.to_str().is_some_and(|path| path_within(path, root))
+            && root.to_str().is_some_and(|root| path_within(root, path))
     };
     let mut roots = HashSet::from([project_root.to_path_buf()]);
-    if worktrees.iter().any(|path| same(path)) {
+    #[cfg(target_os = "linux")]
+    roots.extend(project_root.canonicalize());
+    if worktrees
+        .iter()
+        .any(|path| roots.iter().any(|root| same(path, root)))
+    {
         roots.extend(worktrees);
     }
     roots
@@ -563,19 +680,124 @@ mod tests {
 
     #[test]
     fn claude_pid_requires_a_comparable_start_time() {
-        let mut record = LiveRecord {
+        let state = |record: &LiveRecord, seconds| {
+            claude_start_state(
+                record,
+                seconds,
+                #[cfg(target_os = "linux")]
+                None,
+            )
+        };
+        let mut record = synthetic_claude_record();
+        assert_eq!(state(&record, 1000), ProcState::Unknown);
+        record.started_at = Some(UNIX_EPOCH + Duration::from_millis(1_001_400));
+        assert_eq!(state(&record, 1000), ProcState::Alive);
+        assert_eq!(state(&record, 1020), ProcState::Dead);
+    }
+
+    fn synthetic_claude_record() -> LiveRecord {
+        LiveRecord {
             pid: 123,
             proc_start: None,
+            #[cfg(target_os = "linux")]
+            pid_domain: None,
             session_id: "synthetic".into(),
             cwd: None,
             status: None,
             name: None,
             started_at: None,
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_start_ticks_take_precedence_over_wall_time() {
+        let mut record = synthetic_claude_record();
+        record.pid_domain = Some("linux:machine:pid:[1]".into());
+        record.proc_start = Some("842091".into());
+        record.started_at = Some(UNIX_EPOCH + Duration::from_secs(1005));
+        let state =
+            |record: &LiveRecord, seconds, ticks| claude_start_state(record, seconds, ticks);
+        assert_eq!(state(&record, 1020, Some(842091)), ProcState::Alive);
+        assert_eq!(state(&record, 0, Some(842091)), ProcState::Alive);
+        assert_eq!(state(&record, 1005, Some(842092)), ProcState::Dead);
+        assert_eq!(state(&record, 1000, None), ProcState::Alive);
+        assert_eq!(state(&record, 999, None), ProcState::Dead);
+        record.proc_start = Some("unrecognized".into());
+        assert_eq!(state(&record, 1000, Some(842091)), ProcState::Alive);
+        record.started_at = None;
+        assert_eq!(state(&record, 1000, Some(842091)), ProcState::Unknown);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_local_and_legacy_records_can_consult_the_pid_table() {
+        let local_domain = "linux:machine:pid:[1]";
+        let mut foreign = synthetic_claude_record();
+        foreign.pid_domain = Some("linux:machine:pid:[2]".into());
+        let mut local = synthetic_claude_record();
+        local.pid_domain = Some(local_domain.into());
+        let legacy = synthetic_claude_record();
+        for domain in [Some(local_domain), None] {
+            assert_eq!(
+                claude_records_state(&[&foreign], domain, |_| panic!("foreign PID lookup")),
+                ProcState::Unknown
+            );
+        }
+        assert_eq!(
+            claude_records_state(&[&local], Some(local_domain), |_| None),
+            ProcState::Dead
+        );
+        assert_eq!(
+            claude_records_state(&[&local, &foreign], Some(local_domain), |_| None),
+            ProcState::Unknown
+        );
+        assert_eq!(
+            claude_records_state(&[&foreign, &legacy], Some(local_domain), |_| Some(
+                ProcState::Alive
+            )),
+            ProcState::Alive
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_native_linux_cli_and_exec_runs_are_candidates() {
+        let classify = |name: &str, exe: Option<&str>, args: &[&str]| {
+            let args: Vec<OsString> = args.iter().map(Into::into).collect();
+            linux_codex_run(OsStr::new(name), exe.map(Path::new), &args)
         };
-        assert_eq!(claude_start_state(&record, 1000), ProcState::Unknown);
-        record.started_at = Some(UNIX_EPOCH + Duration::from_millis(1_001_400));
-        assert_eq!(claude_start_state(&record, 1000), ProcState::Alive);
-        assert_eq!(claude_start_state(&record, 1020), ProcState::Dead);
+        assert_eq!(
+            classify("codex", None, &["/vendor/bin/codex", "-p", "exec", "e"]),
+            Some(CodexRun::Exec(3))
+        );
+        assert_eq!(
+            classify("codex", None, &["codex", "resume", "exec"]),
+            Some(CodexRun::Terminal)
+        );
+        assert_eq!(
+            classify("node", None, &["node", "/npm/bin/codex.js", "exec"]),
+            None
+        );
+        for name in [
+            "node",
+            "npm exec codex",
+            "codex-code-mode",
+            "codex-code-mode-host",
+            "codex-linux-san",
+            "bwrap",
+        ] {
+            assert_eq!(classify(name, None, &["codex", "exec"]), None, "{name}");
+        }
+        let bundled = "/usr/lib/chatgpt/resources/codex";
+        assert_eq!(classify("codex", Some(bundled), &["codex", "exec"]), None);
+        assert_eq!(classify("codex", None, &[bundled, "app-server"]), None);
+        for helper in ["codex-linux-sandbox", "codex-code-mode-host"] {
+            assert_eq!(classify("codex", None, &[helper, "exec"]), None);
+        }
+        for server in ["app-server", "exec-server"] {
+            assert_eq!(classify("codex", None, &["codex", server, "exec"]), None);
+        }
     }
 
     #[test]
@@ -696,5 +918,47 @@ mod tests {
         let child = root.join("app");
         assert_eq!(worktree_list(&child, &list), HashSet::from([child.clone()]));
         assert_eq!(worktree_list(&child, ""), HashSet::from([child]));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn symlinked_project_resolves_for_worktrees_and_worker_output() {
+        use std::{fs, os::unix::fs::symlink};
+
+        let dir = env::temp_dir().join(format!("max-worktree-links-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let physical = dir.canonicalize().unwrap().join("project");
+        let alias = dir.join("alias");
+        let linked = dir.join("worktree");
+        fs::create_dir_all(physical.join("sub")).unwrap();
+        symlink(&physical, &alias).unwrap();
+        let list = format!(
+            "worktree {}\0worktree {}\0",
+            physical.display(),
+            linked.display()
+        );
+        assert_eq!(
+            worktree_list(&alias, &list),
+            HashSet::from([alias.clone(), physical.clone(), linked])
+        );
+        let child = alias.join("sub");
+        assert_eq!(
+            worktree_list(&child, &list),
+            HashSet::from([child, physical.join("sub")])
+        );
+        let tasks = alias.join(".runtime/tasks");
+        let output = Path::new(".runtime/tasks/TASK-001/report.md");
+        assert_eq!(
+            output_task(&physical, output, &tasks).as_deref(),
+            Some("TASK-001")
+        );
+        assert_eq!(
+            output_task(&alias, output, &tasks).as_deref(),
+            Some("TASK-001")
+        );
+        let missing = dir.join("missing");
+        symlink(dir.join("absent"), &missing).unwrap();
+        assert_eq!(worktree_list(&missing, ""), HashSet::from([missing]));
+        fs::remove_dir_all(dir).unwrap();
     }
 }

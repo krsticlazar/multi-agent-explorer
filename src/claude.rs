@@ -22,8 +22,10 @@ pub fn claude_home() -> Option<PathBuf> {
 #[derive(Debug)]
 pub struct LiveRecord {
     pub pid: u32,
-    #[cfg_attr(not(windows), allow(dead_code))] // Only Windows compares FILETIME start ticks.
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
     pub proc_start: Option<String>,
+    #[cfg(target_os = "linux")]
+    pub pid_domain: Option<String>,
     pub session_id: String,
     pub cwd: Option<String>,
     pub status: Option<String>,
@@ -43,6 +45,11 @@ pub fn read_live(home: &Path, source: &Source) -> Vec<LiveRecord> {
             Some(LiveRecord {
                 pid: value["pid"].as_u64()?.try_into().ok()?,
                 proc_start: string(&value["procStart"]),
+                // Only an absent field identifies a legacy record. A malformed domain cannot match.
+                #[cfg(target_os = "linux")]
+                pid_domain: value
+                    .get("pidDomain")
+                    .map(|domain| domain.as_str().unwrap_or_default().to_owned()),
                 session_id: string(&value["sessionId"])?,
                 cwd: string(&value["cwd"]),
                 status: string(&value["status"]),
