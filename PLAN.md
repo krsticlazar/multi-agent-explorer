@@ -260,6 +260,7 @@ Release history
 - v0.1.7 is for Windows only, 2026-12-24. It shows what needs attention, reads Waiting and Claude limits and errors, nests subagents under the agent that started them, makes the update safer, and fixes a window that could not be dragged between monitors with different scales.
 
 ## Decisions
+- 2026-12-30: Codex workers do the execution. This replaces the 2026-12-21 decision to use Claude subagents for bigger tasks. Linux support is planned and tracked in the workspace `PLAN.md`, on branch `linux-support`; Windows and Linux get separate releases from one source tree.
 - 2026-12-26: The owner rejected notes and a project document viewer in MAX. The menu beside File is documentation about MAX itself.
 - 2026-12-22: Codex nesting uses an explicit label only; MAX never guesses a parent from start times. The older rule stays: a Codex worker listed with a task in the starter's `workers.md` appears under the project's single Orchestrator session. An exe with a release name follows the version after an update; a name the user chose stays.
 - 2026-12-22: No clock, no Live sign and no Running lamp pulse. This replaces the pulse in the 2026-12-21 entry. README pictures are illustrations without real project names.
