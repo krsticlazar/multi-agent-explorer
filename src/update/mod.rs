@@ -9,11 +9,30 @@
 //!   confirmed its start, so the caller must close this process's window now.
 #![cfg_attr(not(windows), allow(dead_code))]
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(windows)]
-pub mod windows;
+mod windows;
+
+#[cfg(target_os = "linux")]
+use linux::install_at;
+#[cfg(windows)]
+use windows::install_at;
+#[cfg(windows)]
+pub use windows::{after_first_frame, startup};
+
+#[cfg(not(windows))]
+pub fn startup(_: bool) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn after_first_frame(_: bool) -> Option<fn()> {
+    None
+}
 
 use std::{fmt, path::Path};
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use std::{
     fs::{self, File},
     io::{Read, Write},
@@ -21,6 +40,7 @@ use std::{
 };
 
 use serde_json::Value;
+#[cfg(any(windows, target_os = "linux"))]
 use sha2::{Digest, Sha256};
 
 /// The running version; the only version source.
@@ -254,7 +274,7 @@ pub fn verify_signature(sums: &[u8], signature: &str, public_key: &str) -> Resul
         .map_err(|e| format!("The update signature is not valid: {e}"))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 struct Http {
     connect: Duration,
     global: Duration,
@@ -262,20 +282,25 @@ struct Http {
 }
 
 /// One GET; only HTTP 200 is Ok. The single place that builds an HTTP client.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn open(
     url: &str,
     http: &Http,
     headers: &[(&str, &str)],
 ) -> Result<ureq::http::Response<ureq::Body>, String> {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+    #[cfg(windows)]
+    let tls = TlsConfig::builder()
+        .provider(TlsProvider::NativeTls)
+        .root_certs(RootCerts::PlatformVerifier)
+        .build();
+    #[cfg(target_os = "linux")]
+    let tls = TlsConfig::builder()
+        .provider(TlsProvider::Rustls)
+        .root_certs(RootCerts::WebPki)
+        .build();
     let agent: ureq::Agent = ureq::Agent::config_builder()
-        .tls_config(
-            TlsConfig::builder()
-                .provider(TlsProvider::NativeTls)
-                .root_certs(RootCerts::PlatformVerifier)
-                .build(),
-        )
+        .tls_config(tls)
         .https_only(http.https_only)
         .http_status_as_error(false)
         .max_redirects(5)
@@ -297,7 +322,7 @@ fn open(
 }
 
 /// GET into memory, failing when the body is longer than `cap` bytes.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn get_capped(
     url: &str,
     cap: u64,
@@ -321,7 +346,7 @@ pub fn check() -> Option<Release> {
     check_at(&endpoints())
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn check_at(endpoints: &Endpoints) -> Option<Release> {
     if endpoints.key.is_empty() {
         return None;
@@ -341,7 +366,7 @@ fn check_at(endpoints: &Endpoints) -> Option<Release> {
         .flatten()
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn check_at(_: &Endpoints) -> Option<Release> {
     None
 }
@@ -359,27 +384,8 @@ pub fn install(
     install_at(&endpoints(), release, reopen, progress)
 }
 
-#[cfg(windows)]
-fn install_at(
-    endpoints: &Endpoints,
-    release: &Release,
-    reopen: Option<&Path>,
-    progress: &dyn Fn(Progress),
-) -> Result<(), String> {
-    if endpoints.key.is_empty() {
-        return Err("This build has no update key, so it cannot verify an update.".to_owned());
-    }
-    let exe = current_exe().map_err(|e| format!("MAX cannot find its own file: {e}"))?;
-    let _lock = windows::lock(&exe)?;
-    let staging = windows::staging_path(&exe);
-    download(endpoints, release, &staging, progress)?;
-    windows::apply(&exe, &staging, reopen, progress).inspect_err(|_| {
-        let _ = fs::remove_file(&staging);
-    })
-}
-
 /// Downloads and verifies the release exe into `staging`; on any failure `staging` is removed.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn download(
     endpoints: &Endpoints,
     release: &Release,
@@ -399,7 +405,7 @@ fn download(
     })
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn fetch_verified(
     endpoints: &Endpoints,
     release: &Release,
@@ -471,7 +477,7 @@ fn fetch_verified(
         .map_err(|e| format!("MAX cannot finish writing the update: {e}"))
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn install_at(
     _: &Endpoints,
     _: &Release,
@@ -727,7 +733,7 @@ mod tests {
         }
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     mod http {
         use super::*;
         use std::{

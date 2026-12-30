@@ -3,7 +3,7 @@ use std::{
     cmp::Reverse,
     collections::{BTreeSet, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
-    path::{Path, PathBuf},
+    path::Path,
     time::{Duration, SystemTime},
 };
 
@@ -928,22 +928,7 @@ fn show_details(
     }
 }
 
-pub(super) fn open_url(url: &str) {
-    // shortcut: launch errors are ignored; show them in the UI if users report silent failures
-    let _ = std::process::Command::new(opener()).arg(url).spawn();
-}
-
-/// A full path on Windows: by bare name it looks next to max.exe first (`proc.rs` does it for git).
-fn opener() -> PathBuf {
-    if cfg!(windows) {
-        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-        Path::new(&root).join("explorer.exe")
-    } else if cfg!(target_os = "macos") {
-        "open".into()
-    } else {
-        "xdg-open".into()
-    }
-}
+pub(super) use crate::platform::open_url;
 
 fn mono(ui: &mut egui::Ui, text: &str) {
     ui.add(Label::new(RichText::new(text).monospace().color(theme::TEXT_PRIMARY)).wrap());
@@ -1052,13 +1037,6 @@ fn formatted_duration(start: Option<SystemTime>, last_activity: Option<SystemTim
 mod tests {
     use super::*;
     use std::time::{Duration, UNIX_EPOCH};
-
-    #[cfg(windows)]
-    #[test]
-    fn links_open_with_the_system_explorer_by_full_path() {
-        let program = opener();
-        assert!(program.is_absolute() && program.is_file(), "{program:?}");
-    }
 
     fn session() -> Session {
         Session {
@@ -1371,8 +1349,8 @@ mod tests {
             let ctx = egui::Context::default();
             fonts::install(&ctx);
             theme::apply(&ctx);
-            let mut list = List::default();
-            let mut selected = None;
+            let row = List::default().rows(&sessions)[0];
+            let parent = &sessions[row.index];
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -1383,13 +1361,19 @@ mod tests {
             let mut shapes = Vec::new();
             for _ in 0..2 {
                 let mut out = ctx.run_ui(input.clone(), |ui| {
-                    session_list(
+                    // LIST_WIDTH budgets a local date and time. A UTC host adds " UTC".
+                    session_row(
                         ui,
-                        &sessions,
-                        Path::new("example"),
-                        Ok(true),
-                        &mut selected,
-                        &mut list,
+                        parent,
+                        display_status(parent),
+                        None,
+                        &display_name(parent),
+                        &row,
+                        false,
+                        [false; 4],
+                        20_000,
+                        Some(3600),
+                        false,
                     );
                 });
                 out.textures_delta.clear();
@@ -1402,10 +1386,11 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            let line = texts
-                .iter()
-                .find(|(text, _)| text.starts_with("Claude Code · "));
-            assert!(matches!(line, Some((_, false))), "{running}: {texts:?}");
+            let line = format!("Claude Code · {model} · 2023-11-14 23:13:20");
+            assert!(
+                texts.contains(&(line.as_str(), false)),
+                "{running}: {texts:?}"
+            );
             let shown = texts.iter().any(|(text, _)| *text == "2 need attention");
             assert_eq!(shown, words, "{running}: {texts:?}");
         }

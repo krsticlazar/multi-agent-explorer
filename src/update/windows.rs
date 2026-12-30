@@ -31,7 +31,33 @@ use windows_sys::Win32::{
     },
 };
 
-use super::{CURRENT, Progress, Version};
+use super::{CURRENT, Endpoints, Progress, Release, Version, current_exe, download};
+
+pub(super) fn install_at(
+    endpoints: &Endpoints,
+    release: &Release,
+    reopen: Option<&Path>,
+    progress: &dyn Fn(Progress),
+) -> Result<(), String> {
+    if endpoints.key.is_empty() {
+        return Err("This build has no update key, so it cannot verify an update.".to_owned());
+    }
+    let exe = current_exe().map_err(|e| format!("MAX cannot find its own file: {e}"))?;
+    let _lock = lock(&exe)?;
+    let staging = staging_path(&exe);
+    download(endpoints, release, &staging, progress)?;
+    apply(&exe, &staging, reopen, progress).inspect_err(|_| {
+        let _ = fs::remove_file(&staging);
+    })
+}
+
+pub fn after_first_frame(updated: bool) -> Option<fn()> {
+    Some(if updated {
+        confirm_started
+    } else {
+        remove_old_exe
+    })
+}
 
 /// Standard access right (winnt.h); the Storage_FileSystem feature that exports it is not enabled.
 const SYNCHRONIZE: u32 = 0x0010_0000;

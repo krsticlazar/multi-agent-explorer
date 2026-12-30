@@ -15,11 +15,7 @@ pub fn claude_home() -> Option<PathBuf> {
     if let Some(config) = var("CLAUDE_CONFIG_DIR") {
         return Some(config.into());
     }
-    let (native, fallback) = if cfg!(windows) {
-        ("USERPROFILE", "HOME")
-    } else {
-        ("HOME", "USERPROFILE")
-    };
+    let (native, fallback) = crate::platform::HOME_VARS;
     Some(PathBuf::from(var(native).or_else(|| var(fallback))?).join(".claude"))
 }
 

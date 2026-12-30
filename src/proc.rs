@@ -228,13 +228,8 @@ fn claude_start_state(record: &LiveRecord, process_seconds: u64) -> ProcState {
     if process_seconds == 0 {
         return ProcState::Unknown;
     }
-    #[cfg(windows)]
-    if let Some(start) = filetime_seconds(record.proc_start.as_deref()) {
-        return if start.abs_diff(process_seconds) <= 2 {
-            ProcState::Alive
-        } else {
-            ProcState::Dead
-        };
+    if let Some(state) = crate::platform::process_start(record, process_seconds) {
+        return state;
     }
     let Some(start) = record
         .started_at
@@ -253,13 +248,6 @@ fn older_than_one_minute(modified: Option<SystemTime>, wall: SystemTime) -> bool
     modified
         .and_then(|time| wall.duration_since(time).ok())
         .is_some_and(|age| age > Duration::from_secs(60))
-}
-
-#[cfg(windows)]
-fn filetime_seconds(filetime: Option<&str>) -> Option<u64> {
-    const UNIX_EPOCH_IN_FILETIME_TICKS: u64 = 116_444_736_000_000_000;
-    let ticks: u64 = filetime?.parse().ok()?;
-    Some(ticks.checked_sub(UNIX_EPOCH_IN_FILETIME_TICKS)? / 10_000_000)
 }
 
 /// The native `codex` binary running the terminal UI. The npm `node` wrapper is skipped so one
@@ -403,12 +391,7 @@ pub fn worktree_roots(project_root: &Path) -> HashSet<PathBuf> {
     command
         .args(["worktree", "list", "--porcelain", "-z"])
         .current_dir(project_root);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW: the release exe has no console, so git would flash one.
-        command.creation_flags(0x0800_0000);
-    }
+    crate::platform::configure_git(&mut command);
     let list = command
         .output()
         .ok()

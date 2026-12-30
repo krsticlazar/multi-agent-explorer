@@ -5,10 +5,9 @@
 
 mod claude;
 mod codex;
-#[cfg(windows)]
-mod drag;
 mod localtime;
 mod model;
+mod platform;
 mod proc;
 mod scan;
 mod starter;
@@ -35,8 +34,7 @@ fn main() -> eframe::Result {
     // A folder argument opens that dashboard directly; otherwise start on the workspace list.
     let folder = args.next().map(PathBuf::from);
 
-    #[cfg(windows)]
-    if let Err(message) = update::windows::startup(updated) {
+    if let Err(message) = update::startup(updated) {
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Info)
             .set_title("Multi-Agent Explorer")
@@ -46,8 +44,8 @@ fn main() -> eframe::Result {
     }
 
     // Mica needs an alpha surface; some OpenGL drivers cannot make one, so retry opaque once.
-    let mut result = run(folder.clone(), cfg!(windows), updated);
-    if cfg!(windows) && result.is_err() {
+    let mut result = run(folder.clone(), platform::TRANSPARENT, updated);
+    if platform::TRANSPARENT && result.is_err() {
         result = run(folder, false, updated);
     }
     // Release builds have no console, so a failed window start would otherwise close silently.
@@ -67,35 +65,23 @@ fn run(folder: Option<PathBuf>, transparent: bool, updated: bool) -> eframe::Res
     eframe::run_native(
         "Multi-Agent Explorer",
         eframe::NativeOptions {
-            viewport: eframe::egui::ViewportBuilder::default()
-                .with_inner_size([960.0, 680.0])
-                .with_min_inner_size([680.0, 400.0])
-                .with_transparent(transparent)
-                .with_icon(
-                    eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
-                        .expect("embedded icon.png is a valid PNG"),
-                ),
+            viewport: platform::viewport(
+                eframe::egui::ViewportBuilder::default()
+                    .with_inner_size([960.0, 680.0])
+                    .with_min_inner_size([680.0, 400.0])
+                    .with_transparent(transparent)
+                    .with_icon(
+                        eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
+                            .expect("embedded icon.png is a valid PNG"),
+                    ),
+            ),
             ..Default::default()
         },
         Box::new(move |cc| {
-            #[cfg(windows)]
-            drag::install(cc);
-            // Windows 11 Mica; any error (older Windows) leaves glass off.
-            #[cfg(windows)]
-            let glass = transparent && window_vibrancy::apply_mica(cc, Some(true)).is_ok();
-            #[cfg(not(windows))]
-            let glass = false;
-            #[cfg_attr(not(windows), allow(unused_mut))]
+            let glass = platform::setup_window(cc, transparent);
             let mut launcher = ui::Launcher::new(&cc.egui_ctx, folder, glass, !updated);
             // The window is still hidden here, and a first frame that crashes must not count.
-            #[cfg(windows)]
-            {
-                launcher.after_first_frame = Some(if updated {
-                    update::windows::confirm_started
-                } else {
-                    update::windows::remove_old_exe
-                });
-            }
+            launcher.after_first_frame = update::after_first_frame(updated);
             Ok(Box::new(launcher))
         }),
     )

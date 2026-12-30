@@ -593,15 +593,7 @@ impl eframe::App for Launcher {
 
 /// The list lives in the OS config dir, never inside a monitored project.
 fn list_path() -> Option<PathBuf> {
-    let base = if cfg!(windows) {
-        env::var_os("APPDATA").map(PathBuf::from)
-    } else if cfg!(target_os = "macos") {
-        env::var_os("HOME").map(|home| Path::new(&home).join("Library/Application Support"))
-    } else {
-        env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| env::var_os("HOME").map(|home| Path::new(&home).join(".config")))
-    };
+    let base = crate::platform::config_dir();
     base.filter(|p| p.is_absolute())
         .map(|base| base.join("max").join("workspaces.txt"))
 }
@@ -1089,7 +1081,12 @@ mod tests {
     fn open_recent_scrolls_to_the_last_entry() {
         let (ctx, mut launcher, window) = start_page(680.0, 400.0, 40);
         // Longer than the other entries, to show that the menu is as wide as its longest one.
-        let long = format!("C:\\{}last", "long-name\\".repeat(7));
+        // open() resolves relative paths before looking them up in the recent list.
+        let long = if cfg!(windows) {
+            format!("C:\\{}last", "long-name\\".repeat(7))
+        } else {
+            format!("/{}last", "long-name/".repeat(7))
+        };
         launcher.workspaces[39] = long.clone().into();
         let mut send = |events: Vec<egui::Event>| settle(&ctx, &mut launcher, window, events);
         let center = |output: &egui::FullOutput, text| painted(output, text).unwrap().0.center();
