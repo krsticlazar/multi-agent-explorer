@@ -10,13 +10,13 @@ MAX writes its own data only to its configuration directory and update files. Gr
 
 ## Download
 
-**[Get MAX v0.1.7 for Windows](https://github.com/krsticlazar/multi-agent-explorer/releases/tag/v0.1.7)** (x86-64)
+**[Get MAX for Windows](https://github.com/krsticlazar/multi-agent-explorer/releases/latest)** (x86-64)
 
-Download `max-0.1.7-windows-x86_64.exe` and open it. There is no installer. Windows may show a SmartScreen warning, because the file has no paid Windows certificate. To check the file first, compare the output of `Get-FileHash .\max-0.1.7-windows-x86_64.exe` with `SHA256SUMS.txt` from the same release.
+Download `max-<ver>-windows-x86_64.exe` and open it. There is no installer. Windows may show a SmartScreen warning, because the file has no paid Windows certificate. To check the file first, replace `<ver>` in `Get-FileHash .\max-<ver>-windows-x86_64.exe` with the version you downloaded and compare the output with `SHA256SUMS.txt` from the same release.
 
 ### Linux (x86-64)
 
-The first Linux release is planned for a separate `linux-v<ver>` tag. Use the `.tar.gz` for a first install. MAX needs a Wayland or X11 session with a working OpenGL driver. The release build uses Ubuntu 22.04 (glibc 2.35). [MAX releases](https://github.com/krsticlazar/multi-agent-explorer/releases)
+Linux support starts with `linux-v0.1.8`. Use the `.tar.gz` from a `linux-v<ver>` release for a first install. MAX needs a Wayland or X11 session with a working OpenGL driver. The release build uses Ubuntu 22.04 (glibc 2.35). [MAX releases](https://github.com/krsticlazar/multi-agent-explorer/releases)
 
 MAX loads the display libraries at runtime. Use the packages for your session. XWayland uses the X11 packages.
 
@@ -116,7 +116,7 @@ MAX deletes nothing. **Want to delete sessions?** links to [MASKL](https://githu
 
 When a newer version exists, **Update available** appears in the menu bar. Nothing is downloaded until you click **Update & restart**. MAX then checks the release signature and the file's checksum, replaces itself and starts again. If the new version does not start, the old one is restored.
 
-Automatic updates work on Windows from v0.1.4. Replace v0.1.3 and older by hand once.
+The built-in updater is available on Windows from v0.1.4 and on Linux from v0.1.8. Replace Windows v0.1.3 and older by hand once.
 
 <details>
 <summary>How Windows updates work</summary>
@@ -139,7 +139,7 @@ There is no administrator prompt, service, scheduled task or helper program.
 </details>
 
 <details>
-<summary>How Linux updates are planned to work</summary>
+<summary>How Linux updates work</summary>
 
 At startup, MAX lists GitHub releases and selects the highest valid stable `linux-v` version. When you choose **Update & restart**, MAX verifies the manifest signature and the raw binary checksum, then gives the new binary executable permissions. It keeps the old binary as `.update-old` and replaces the executable in one atomic rename. MAX restores the old binary if the new one fails to confirm startup.
 

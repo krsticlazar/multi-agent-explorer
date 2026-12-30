@@ -433,7 +433,16 @@ printf 'worktree %s\0worktree %s/linked\0' "$PWD" "$MAX_TEST_WORKTREES"
             assert_eq!(first.mode() & 0o777, 0o600);
             assert!(lock(exe).is_err());
             drop(held);
-            assert!(same(&first, &lock(exe).unwrap().metadata().unwrap()));
+            // A fork in another test can briefly retain the lock descriptor.
+            let mut reacquired = lock(exe);
+            for _ in 0..3 {
+                if reacquired.is_ok() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(20));
+                reacquired = lock(exe);
+            }
+            assert!(same(&first, &reacquired.unwrap().metadata().unwrap()));
             let other = exe.with_file_name("other");
             symlink(exe, other.with_added_extension("update-lock")).unwrap();
             assert!(lock(&other).is_err());

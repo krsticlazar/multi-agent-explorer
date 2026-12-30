@@ -7,11 +7,11 @@ Build each platform from its release commit on `main`. Both use the version in `
 | Windows x86-64 | `v<ver>` | `max-<ver>-windows-x86_64.exe`, `SHA256SUMS.txt`, `SHA256SUMS.txt.minisig` | Yes |
 | Linux x86-64 | `linux-v<ver>` | `max-<ver>-linux-x86_64`, `max-<ver>-linux-x86_64.tar.gz`, `SHA256SUMS.txt`, `SHA256SUMS.txt.minisig` | No |
 
-Windows checks GitHub's `releases/latest` and requires the Windows executable and signed manifest under their existing names. The planned Linux updater selects the highest valid stable `linux-v` release and downloads the raw binary. The tarball is for the first install. Always publish Linux with `--latest=false` so Windows can continue to find updates.
+Windows checks GitHub's `releases/latest` and requires the Windows executable and signed manifest under their existing names. The Linux updater selects the highest valid stable `linux-v` release and downloads the raw binary. The tarball is for the first install. Always publish Linux with `--latest=false` so Windows can continue to find updates.
 
 ## Build the candidates
 
-1. Set the intended release version in `Cargo.toml` and `Cargo.lock` before running the release checks. Prepare release notes for each platform being shipped.
+1. Set the intended release version in `Cargo.toml` and `Cargo.lock` before running the release checks. Prepare notes for each platform being shipped in `docs/release-notes/<ver>/`. For 0.1.8, see [Windows](release-notes/0.1.8/windows.md) and [Linux](release-notes/0.1.8/linux.md).
 2. Run `ci/check.sh` with rootless Podman for the Linux and Windows GNU checks. Build the release candidates from the checked commit on `main`. If an output directory already exists, move it aside to preserve the previous candidate and its signature.
 3. On x86-64 Linux, run `ci/build-linux.sh`. It uses the Ubuntu 22.04 container (glibc 2.35) and writes the raw binary, tarball and manifest to `target/dist/linux`. In a clean graphical environment, extract the tarball and test installation, opening the launcher, and `./install.sh --uninstall`.
 4. On Windows, use Git Bash with stable Rust and the installed Visual Studio C++ Build Tools and Windows SDK. Run `ci/build-windows.sh`. It tests and builds the MSVC target with the static runtime set in `.cargo/config.toml`, then writes the exe and manifest to `target/dist/windows`. Start the resulting exe before signing. If a running MAX locks the build output, close that copy before rebuilding.
@@ -44,7 +44,7 @@ dist=target/dist/windows
 tag="v$ver"
 gh release create "$tag" "$dist/max-$ver-windows-x86_64.exe" \
   "$dist/SHA256SUMS.txt" "$dist/SHA256SUMS.txt.minisig" \
-  --draft --target "$commit" --title "$tag" --notes-file /path/to/windows-notes.md
+  --draft --target "$commit" --title "$tag" --notes-file "docs/release-notes/$ver/windows.md"
 gh release edit "$tag" --draft=false --latest=true
 ```
 
@@ -57,17 +57,17 @@ dist=target/dist/linux
 tag="linux-v$ver"
 gh release create "$tag" "$dist/max-$ver-linux-x86_64" "$dist/max-$ver-linux-x86_64.tar.gz" \
   "$dist/SHA256SUMS.txt" "$dist/SHA256SUMS.txt.minisig" \
-  --draft --latest=false --target "$commit" --title "$tag" --notes-file /path/to/linux-notes.md
+  --draft --latest=false --target "$commit" --title "$tag" --notes-file "docs/release-notes/$ver/linux.md"
 gh release edit "$tag" --draft=false --latest=false
 ```
 
-After publication, run `gh api repos/krsticlazar/multi-agent-explorer/releases/latest --jq .tag_name` and confirm it returns the expected Windows tag. Download each release's assets into its own empty directory and repeat both signature and checksum checks. Record the releases in `PLAN.md` and update the README download links. The first live Linux self-update requires a second Linux release.
+After publication, run `gh api repos/krsticlazar/multi-agent-explorer/releases/latest --jq .tag_name` and confirm it returns the expected Windows tag. Download each release's assets into its own empty directory and repeat both signature and checksum checks. Record the releases in `PLAN.md` and verify the README download links. The first live Linux self-update requires a second Linux release.
 
 ## GitHub Actions
 
 Local checks and builds are the release process while Actions is disabled and billing-locked. When Actions is available, `ci.yml` runs the same container checks as `ci/check.sh`. `release.yml` builds the Windows candidate for `v*` and the Linux candidate for `linux-v*`. A manual run on a branch builds both.
 
-For the optional Actions publish step, the owner signs locally and creates a complete, stable draft for an existing release tag. With the workflow on the default branch, the owner can publish that draft with `gh workflow run release.yml --ref "$tag" -f publish=true`. The workflow verifies the uploaded files against the signed manifest and sets the latest flag for the platform. [GitHub Actions manual runs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
+For the optional Actions publish step, the owner signs locally and creates a complete, stable draft with the platform's notes for an existing release tag. With the workflow on the default branch, the owner can publish that draft with `gh workflow run release.yml --ref "$tag" -f publish=true`. The workflow verifies the uploaded files against the signed manifest and sets the latest flag for the platform. [GitHub Actions manual runs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
 
 ## Key rotation
 
