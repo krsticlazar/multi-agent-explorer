@@ -12,7 +12,21 @@ MAX is a small desktop app in a single file. It only reads: it never starts, sto
 
 Download `max-0.1.7-windows-x86_64.exe` and open it. There is no installer. Windows may show a SmartScreen warning, because the file has no paid Windows certificate. To check the file first, compare the output of `Get-FileHash .\max-0.1.7-windows-x86_64.exe` with `SHA256SUMS.txt` from the same release.
 
-There are no Linux or macOS downloads yet. The code has paths for both, but they are not verified.
+### Linux (x86-64)
+
+The first Linux release is planned for a separate `linux-v<ver>` tag. Use the `.tar.gz` for a first install. MAX needs a graphical session with OpenGL and an XDG Desktop Portal file chooser or Zenity. The release build uses Ubuntu 22.04 (glibc 2.35). [MAX releases](https://github.com/krsticlazar/multi-agent-explorer/releases)
+
+Download `max-<ver>-linux-x86_64.tar.gz` and `SHA256SUMS.txt` from the same Linux release. Run these commands in the download directory, replacing `<ver>` with the version you downloaded.
+
+```sh
+ver='<ver>'
+sha256sum --check --ignore-missing SHA256SUMS.txt &&
+tar -xzf "max-$ver-linux-x86_64.tar.gz" &&
+cd "max-$ver-linux-x86_64" &&
+./install.sh
+```
+
+Open **Multi-Agent Explorer** from your applications menu or run `~/.local/bin/max`. The installer puts the binary, launcher and icon under `~/.local`. To remove those three files, run `./install.sh --uninstall` from the extracted folder. Your saved workspace list stays in place.
 
 ## What you see
 
@@ -47,7 +61,7 @@ MAX opens on a list of your project folders. Click one to open it, or choose **O
 - **F5** refreshes the open workspace and keeps your selection, search, filters, open groups and tab.
 - `max <folder>` opens a folder straight from a terminal.
 
-The list is a plain text file outside your projects: `%APPDATA%\max\workspaces.txt` on Windows.
+The list is a plain text file outside your projects. On Windows it is `%APPDATA%\max\workspaces.txt`. On Linux it is `$XDG_CONFIG_HOME/max/workspaces.txt`, defaulting to `~/.config/max/workspaces.txt`.
 
 ## Statuses
 
@@ -74,7 +88,7 @@ MAX deletes nothing. **Want to delete sessions?** links to [MASKL](https://githu
 
 - MAX reads `~/.claude`, `~/.codex` and the project's `.runtime/` folder and `PLAN.md`. It does not read credential files or `.env` files.
 - Nothing about your sessions, projects or files leaves your computer. There is no telemetry and no account.
-- The only automatic network request is one update check to GitHub at startup. Without a connection, MAX works the same.
+- MAX checks GitHub for updates at startup. Without a connection, MAX works the same.
 
 ## Updates
 
@@ -83,7 +97,7 @@ When a newer version exists, **Update available** appears in the menu bar. Nothi
 Automatic updates work on Windows from v0.1.4. Replace v0.1.3 and older by hand once.
 
 <details>
-<summary>How the update works, step by step</summary>
+<summary>How Windows updates work</summary>
 
 **The check.** On a normal start, MAX makes one HTTPS GET to `https://api.github.com/repos/krsticlazar/multi-agent-explorer/releases/latest`. It sends no token and no data about you, only `User-Agent: max/<version>` and the usual Accept and API-version headers. GitHub sees your IP address, as with any request. Drafts, pre-releases, older versions and incomplete releases are ignored, and a failed check shows nothing. There is no check with `--dump` or on the start right after an update.
 
@@ -98,9 +112,20 @@ Automatic updates work on Windows from v0.1.4. Replace v0.1.3 and older by hand 
 
 Windows cannot swap a running exe in one step, so step 4 is two renames. A power cut exactly between them can leave the exe under its `.update-old` name. MAX deletes that file only after a new version has opened its window, so if an update ever leaves you with a MAX that does not start, rename `<exe name>.update-old` back to `<exe name>`.
 
-There is no administrator prompt, service, scheduled task or helper program. The public key is `RELEASE_PUBLIC_KEY` in `src/update/mod.rs`; [docs/RELEASING.md](docs/RELEASING.md) describes how releases are signed.
+There is no administrator prompt, service, scheduled task or helper program.
 
 </details>
+
+<details>
+<summary>How Linux updates are planned to work</summary>
+
+At startup, MAX lists GitHub releases and selects the highest valid stable `linux-v` version. When you choose **Update & restart**, MAX verifies the manifest signature and the raw binary checksum, then gives the new binary executable permissions. It keeps the old binary as `.update-old` and replaces the executable in one atomic rename. MAX restores the old binary if the new one fails to confirm startup.
+
+Other MAX windows stay open on the old version. MAX remembers the executable path from startup so **New window** can still open the installed binary after a replacement.
+
+</details>
+
+Both platforms use the public key in `RELEASE_PUBLIC_KEY` in `src/update/mod.rs`. The release guide describes how the owner signs each platform's manifest. [Release guide](docs/RELEASING.md)
 
 ## Build from source
 
@@ -111,15 +136,15 @@ cargo build --release
 ```
 
 <details>
-<summary>Extra packages on Linux (not verified)</summary>
-
-You need a graphical session with OpenGL and a working XDG Desktop Portal file chooser, or Zenity. On Ubuntu:
+<summary>Ubuntu build dependencies</summary>
 
 ```sh
-sudo apt-get install libdbus-1-dev libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+sudo apt-get install build-essential cmake pkg-config libdbus-1-dev libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
 ```
 
 </details>
+
+Run `ci/check.sh` on Linux with rootless Podman to test and lint both platform targets. See the release guide for building the packaged candidates. [Release guide](docs/RELEASING.md)
 
 ## License
 

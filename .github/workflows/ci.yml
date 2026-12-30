@@ -7,24 +7,20 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   check:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-          - os: ubuntu-22.04
-            linux-deps: true
-          - os: macos-latest
-          - os: macos-26-intel
-    runs-on: ${{ matrix.os }}
+        platform: [linux, windows]
+    runs-on: ubuntu-22.04
+    env:
+      PLATFORM: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2 (2.9.3)
-      - name: Install Linux development packages
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install --yes libdbus-1-dev libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
-      - run: cargo test --locked
-      - run: cargo clippy --all-targets -- -D warnings
+      - name: Install Podman
+        run: sudo apt-get update && sudo apt-get install --yes podman
+      - run: ci/check.sh "$PLATFORM"

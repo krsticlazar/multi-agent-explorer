@@ -1,86 +1,78 @@
 # Releasing MAX
 
-How MAX releases are built, signed and published so that the self-update in MAX can verify them. MAX accepts an update only if `SHA256SUMS.txt` carries a valid minisign (Ed25519) signature from the public key compiled into the running exe.
+Build each platform from its release commit on `main`. Both use the version in `Cargo.toml`, and a platform may skip a version. Keep the two releases and their signed checksum manifests separate.
 
-GitHub Actions is currently blocked by a billing lock on the owner's account, so releases are made locally with the steps below. `.github/workflows/release.yml` does the same on a tag push and is kept for when Actions works again.
+| Platform | Tag | Release assets | Latest |
+| --- | --- | --- | --- |
+| Windows x86-64 | `v<ver>` | `max-<ver>-windows-x86_64.exe`, `SHA256SUMS.txt`, `SHA256SUMS.txt.minisig` | Yes |
+| Linux x86-64 | `linux-v<ver>` | `max-<ver>-linux-x86_64`, `max-<ver>-linux-x86_64.tar.gz`, `SHA256SUMS.txt`, `SHA256SUMS.txt.minisig` | No |
 
-## One-time owner setup: the signing key
+Windows checks GitHub's `releases/latest` and requires the Windows executable and signed manifest under their existing names. The planned Linux updater selects the highest valid stable `linux-v` release and downloads the raw binary. The tarball is for the first install. Always publish Linux with `--latest=false` so Windows can continue to find updates.
 
-The owner created the production key on 2026-12-22 and its public key is in `RELEASE_PUBLIC_KEY` in `src/update/mod.rs`. The steps below record how it was made and apply again on rotation. If `RELEASE_PUBLIC_KEY` is ever empty, release builds make no update request at all.
+## Build the candidates
 
-1. Install a minisign-compatible tool. Either:
-   - `cargo install rsign2 --locked --version 0.7.0` (the command is `rsign`), or
-   - minisign (`minisign -G`).
-2. Create an Ed25519 key pair with a password:
+1. Set the intended release version in `Cargo.toml` and `Cargo.lock` before running the release checks. Prepare release notes for each platform being shipped.
+2. Run `ci/check.sh` with rootless Podman for the Linux and Windows GNU checks. Build the release candidates from the checked commit on `main`. If an output directory already exists, move it aside to preserve the previous candidate and its signature.
+3. On x86-64 Linux, run `ci/build-linux.sh`. It uses the Ubuntu 22.04 container (glibc 2.35) and writes the raw binary, tarball and manifest to `target/dist/linux`. In a clean graphical environment, extract the tarball and test installation, opening the launcher, and `./install.sh --uninstall`.
+4. On Windows, use Git Bash with stable Rust and the installed Visual Studio C++ Build Tools and Windows SDK. Run `ci/build-windows.sh`. It tests and builds the MSVC target with the static runtime set in `.cargo/config.toml`, then writes the exe and manifest to `target/dist/windows`. Start the resulting exe before signing. If a running MAX locks the build output, close that copy before rebuilding.
+5. Run `sha256sum -c SHA256SUMS.txt` from each candidate directory. Keep the candidate files and their manifest together.
 
-   ```sh
-   rsign generate -E -p minisign.pub -s minisign.key
-   ```
+## Sign and verify (owner)
 
-   `-E` is required. Without it rsign2 0.7 creates an SLH-DSA key, which MAX cannot verify. Run this outside the repository, for example in a folder on an encrypted drive.
-3. Store `minisign.key` and its password offline: in a password manager and in an offline backup. Never put either in the repository, an issue, a chat or a CI log. If the key or the password is lost, MAX cannot be updated in place any more (see Rotation).
-4. Open `minisign.pub`. The second line (starting with `RW`) is the public key. Paste it as the value of `RELEASE_PUBLIC_KEY` in `src/update/mod.rs` and commit that change. The public key is safe to publish. Make sure `RELEASE_PUBLIC_KEY` is set in the commit you release from; a release built without it never checks.
-5. For CI only: store the secret key file's full text as the repository secret `MINISIGN_SECRET_KEY` and the password as `MINISIGN_PASSWORD`. The workflow fails if either is missing, if `RELEASE_PUBLIC_KEY` is empty, or if the new signature does not verify with that key. Its signing step has not been run, because Actions is locked.
+The owner created the production key on 2026-12-22. The private `minisign.key` is stored offline outside the repository, and its password is kept by the owner. Use the owner's actual path in place of `/path/to/minisign.key`. MAX trusts the key in `RELEASE_PUBLIC_KEY` in `src/update/mod.rs`. An empty value disables update checks in release builds.
 
-## Local release steps
+Run these commands separately from each platform's output directory. Enter the signing password interactively.
 
-Run these from the repository root on Windows, in Git Bash (for `sha256sum`). `<ver>` is the version without `v`, for example `0.1.4`.
+```sh
+minisign -Sm SHA256SUMS.txt -s /path/to/minisign.key
+minisign -Vm SHA256SUMS.txt -P '<RELEASE_PUBLIC_KEY from the release commit>'
+sha256sum -c SHA256SUMS.txt
+```
 
-1. On the version branch, set `version = "<ver>"` in `Cargo.toml`, update `Cargo.lock` by building, update the README download link and PLAN.md, and commit and push. `main` moves only in step 8.
-2. `cargo test`
-3. `cargo build --release`. A running MAX locks `target/release/max.exe`; then build with `--target-dir <other folder>` and copy the exe from there.
-4. Copy the exe to its release name, in an empty folder so that only release files are listed. The project uses `target/dist` and first moves the previous release to `target/dist-<old ver>`:
+With rsign2 0.7.0, use `rsign sign -s /path/to/minisign.key -x SHA256SUMS.txt.minisig SHA256SUMS.txt` and `rsign verify -p /path/to/minisign.pub -x SHA256SUMS.txt.minisig SHA256SUMS.txt`. If verifying with a public key file, confirm its second line equals `RELEASE_PUBLIC_KEY` in the release commit. MAX requires a prehashed signature, whose second line begins with `RU`.
 
-   ```sh
-   mkdir target/dist
-   cp target/release/max.exe target/dist/max-<ver>-windows-x86_64.exe
-   cd target/dist
-   ```
+## Publish (owner)
 
-5. Write the checksums. `-b` produces the `<hex> *<name>` format; `<hex>  <name>` also works:
+Approve each platform release separately. From the repository root, set `ver` to the version without a prefix and `commit` to the tested `main` commit. If a tag already exists, first check that it points to that commit. Publish only after all the files are on the draft. [GitHub CLI release creation](https://cli.github.com/manual/gh_release_create) · [GitHub CLI release editing](https://cli.github.com/manual/gh_release_edit)
 
-   ```sh
-   sha256sum -b max-<ver>-windows-x86_64.exe > SHA256SUMS.txt
-   ```
+### Windows
 
-6. Sign. The password prompt is interactive; in a test with rsign2 0.7.0, piping the password did not work. Do not pass `-E` here, because it cannot be combined with `-s`:
+```sh
+ver='<ver>'
+commit='<tested main commit SHA>'
+dist=target/dist/windows
+tag="v$ver"
+gh release create "$tag" "$dist/max-$ver-windows-x86_64.exe" \
+  "$dist/SHA256SUMS.txt" "$dist/SHA256SUMS.txt.minisig" \
+  --draft --target "$commit" --title "$tag" --notes-file /path/to/windows-notes.md
+gh release edit "$tag" --draft=false --latest=true
+```
 
-   ```sh
-   rsign sign -s /path/to/minisign.key -x SHA256SUMS.txt.minisig SHA256SUMS.txt
-   ```
+### Linux
 
-   With minisign: `minisign -Sm SHA256SUMS.txt`, which writes `SHA256SUMS.txt.minisig`.
-7. Verify with the public key before publishing:
+```sh
+ver='<ver>'
+commit='<tested main commit SHA>'
+dist=target/dist/linux
+tag="linux-v$ver"
+gh release create "$tag" "$dist/max-$ver-linux-x86_64" "$dist/max-$ver-linux-x86_64.tar.gz" \
+  "$dist/SHA256SUMS.txt" "$dist/SHA256SUMS.txt.minisig" \
+  --draft --latest=false --target "$commit" --title "$tag" --notes-file /path/to/linux-notes.md
+gh release edit "$tag" --draft=false --latest=false
+```
 
-   ```sh
-   rsign verify -p /path/to/minisign.pub -x SHA256SUMS.txt.minisig SHA256SUMS.txt
-   ```
+After publication, run `gh api repos/krsticlazar/multi-agent-explorer/releases/latest --jq .tag_name` and confirm it returns the expected Windows tag. Download each release's assets into its own empty directory and repeat both signature and checksum checks. Record the releases in `PLAN.md` and update the README download links. The first live Linux self-update requires a second Linux release.
 
-   With minisign: `minisign -Vm SHA256SUMS.txt -p /path/to/minisign.pub`. MAX accepts only prehashed signatures, which both tools produce by default (the second line of the `.minisig` file starts with `RU`).
-8. Once the owner approves the release, merge the version branch into `main` with `git merge --ff-only` and push `main`. Then create the release with all three assets in one call, as a draft, then publish it. A release is then never public while incomplete:
+## GitHub Actions
 
-   ```sh
-   gh release create v<ver> max-<ver>-windows-x86_64.exe SHA256SUMS.txt SHA256SUMS.txt.minisig --draft --title "v<ver>" --notes "<release notes>"
-   gh release edit v<ver> --draft=false
-   ```
+Local checks and builds are the release process while Actions is disabled and billing-locked. When Actions is available, `ci.yml` runs the same container checks as `ci/check.sh`. `release.yml` builds the Windows candidate for `v*` and the Linux candidate for `linux-v*`. A manual run on a branch builds both.
 
-   `gh` creates the tag on the default branch unless you pass `--target`.
-9. Optional check: download the assets again and verify the signature and the SHA-256 of the exe.
-10. Free disk space: `cargo clean --profile dev` removes only `target/debug`. Never run plain `cargo clean`: it also deletes the signed files in `target/dist*`.
-
-Rules MAX applies to a release, so that a release is found as an update: it is the latest release, not a draft or pre-release, its tag is `MAJOR.MINOR.PATCH` (with an optional `v`), and it has exactly these asset names: `max-<ver>-windows-x86_64.exe`, `SHA256SUMS.txt`, `SHA256SUMS.txt.minisig`. A release that lacks one of them is ignored by MAX. Releases older than the first one that contains the key have no updater and must be replaced by hand.
+For the optional Actions publish step, the owner signs locally and creates a complete, stable draft for an existing release tag. With the workflow on the default branch, the owner can publish that draft with `gh workflow run release.yml --ref "$tag" -f publish=true`. The workflow verifies the uploaded files against the signed manifest and sets the latest flag for the platform. [GitHub Actions manual runs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
 
 ## Key rotation
 
-- The key count stays at one. Do not publish a second trusted key at the same time.
-- Planned rotation: create the new key pair, put the new public key in `RELEASE_PUBLIC_KEY`, and publish a release whose `SHA256SUMS.txt` is signed with the OLD key. Running copies verify it with the old key and then carry the new key. Sign every later release with the new key.
-- If the old key is compromised, there is no in-band recovery. An attacker with the old key could sign any update, and MAX has no other channel to deliver a new key. Users must download a fixed version by hand from the release page.
+- To generate a new key offline, use `minisign -G` or `rsign generate -E -p minisign.pub -s minisign.key`. rsign2 0.7 needs `-E` for the Ed25519 key that MAX verifies. Keep an offline backup and store the password separately.
+- For a planned rotation, put the new public key in `RELEASE_PUBLIC_KEY` and sign the transition release's manifest with the old key. Existing copies verify the old signature, then the updated copy trusts the new key. Ship a transition on each platform that uses the old key before signing its later releases with the new key. To publish a transition, use the local steps and verify with the old public key.
+- If the key is lost or compromised, users must install a fixed version by hand from the release page.
 
-## Future options
-
-These are not built.
-
-- Authenticode code signing of the exe: costs money, and a signed exe can still show a SmartScreen warning until it has built reputation.
-- GitHub Immutable Releases, to stop assets from being changed after publication.
-
-Never bypass or disable Windows Defender or SmartScreen to make a build run. The exe is unsigned, so a hand-downloaded copy can show a SmartScreen warning; the owner accepted that on 2026-12-13 (PLAN.md, Decisions).
+Windows may show a SmartScreen warning for the unsigned executable. Keep Windows Defender and SmartScreen enabled. Use `cargo clean --profile dev` if you need to free debug build space. A full `cargo clean` also removes the candidates and signatures in `target/dist`.

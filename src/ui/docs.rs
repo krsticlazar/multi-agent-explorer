@@ -34,6 +34,11 @@ const HOW: &[(&str, &str)] = &[
         "Codex runs",
         "Codex does not record which Claude Code session started a run. The README on GitHub shows the label that links them.",
     ),
+    #[cfg(target_os = "linux")]
+    (
+        "Linux updates",
+        "MAX checks Linux releases at startup. Update & restart verifies the download and replaces the binary in one step. Other MAX windows stay open on the old version. If the new version fails to start, MAX restores the old binary.",
+    ),
 ];
 
 const STATUSES: &[(Status, &str)] = &[
@@ -98,7 +103,7 @@ const PRIVACY: &[(&str, &str)] = &[
     ("Never reads", "Credential files and .env files."),
     (
         "Writes",
-        "Its own workspace list, and its own exe when you approve an update. Never your project, ~/.claude or ~/.codex.",
+        "Its own workspace list and, when you approve an update, its own executable. Never your project, ~/.claude or ~/.codex.",
     ),
     (
         "Agents",
@@ -106,7 +111,7 @@ const PRIVACY: &[(&str, &str)] = &[
     ),
     (
         "Network",
-        "One update check to GitHub at startup. An update downloads only after you approve it, and links open only when you click them.",
+        "MAX checks GitHub for updates at startup. An update downloads only after you approve it, and links open only when you click them.",
     ),
     (
         "Your data",

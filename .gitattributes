@@ -1,0 +1,2 @@
+ci/build-*.sh text eol=lf
+packaging/linux/install.sh text eol=lf

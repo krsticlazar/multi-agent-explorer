@@ -2,7 +2,7 @@ FROM docker.io/library/ubuntu:22.04
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        build-essential ca-certificates curl pkg-config \
+        build-essential ca-certificates cmake curl pkg-config \
         libdbus-1-dev libx11-dev libxrandr-dev libxi-dev libxcursor-dev \
         libxinerama-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
         libxkbcommon-dev libwayland-dev libgl1-mesa-dev \
