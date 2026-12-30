@@ -7,3 +7,9 @@
 # Signing keys must never be committed
 *.key
 /minisign.pub
+
+# Local settings and secrets
+.claude/settings.local.json
+.env
+.env.*
+*.pem
