@@ -24,7 +24,7 @@ ureq = { version = "3.6", default-features = false, features = ["rustls"] }
 
 [target.'cfg(windows)'.dependencies]
 window-vibrancy = "0.8"
-# Window handle for the drag fix in src/drag.rs; already in the tree.
+# Window handle for the drag fix in src/platform/windows/drag.rs; already in the tree.
 raw-window-handle = "0.6"
 # Self-update: blocking HTTPS over SChannel (OS trust store, no bundled crypto); Win32 for the
 # update lock, closing this exe's other windows, the local time offset

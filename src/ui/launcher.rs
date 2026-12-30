@@ -39,6 +39,8 @@ pub struct Launcher {
     checks: mpsc::Receiver<(PathBuf, bool, u64)>,
     open: Option<App>,
     error: Option<String>,
+    #[cfg(target_os = "linux")]
+    folder_picker: Option<mpsc::Receiver<(bool, Option<PathBuf>)>>,
     title: String,
     icon: Option<egui::TextureHandle>,
     /// OS backdrop (Mica) shows through the translucent canvas.
@@ -84,6 +86,8 @@ impl Launcher {
             checks,
             open: None,
             error: None,
+            #[cfg(target_os = "linux")]
+            folder_picker: None,
             title: String::new(),
             icon,
             glass,
@@ -166,16 +170,74 @@ impl Launcher {
     }
 
     fn pick(&mut self, open: bool) {
-        let Some(folder) = rfd::FileDialog::new()
-            .set_can_create_directories(false)
-            .pick_folder()
-        else {
+        let pick_folder = || {
+            rfd::FileDialog::new()
+                .set_can_create_directories(false)
+                .pick_folder()
+        };
+        #[cfg(target_os = "linux")]
+        self.start_pick(open, pick_folder);
+        #[cfg(not(target_os = "linux"))]
+        self.finish_pick(open, pick_folder());
+    }
+
+    #[cfg(target_os = "linux")]
+    fn start_pick(
+        &mut self,
+        open: bool,
+        pick_folder: impl FnOnce() -> Option<PathBuf> + Send + 'static,
+    ) {
+        if self.folder_picker.is_some() {
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        let ctx = self.ctx.clone();
+        match std::thread::Builder::new().spawn(move || {
+            if sender.send((open, pick_folder())).is_ok() {
+                ctx.request_repaint();
+            }
+        }) {
+            Ok(_) => self.folder_picker = Some(receiver),
+            Err(error) => self.error = Some(format!("Could not open the folder picker. {error}")),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn receive_pick(&mut self) {
+        let Some(picker) = &self.folder_picker else {
             return;
         };
-        if open {
-            self.open(folder);
-        } else {
-            self.remember(folder);
+        match picker.try_recv() {
+            Ok((open, folder)) => {
+                self.folder_picker = None;
+                self.finish_pick(open, folder);
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.folder_picker = None;
+                self.error = Some("Could not open the folder picker. Try again.".into());
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
+    }
+
+    fn picking_folder(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            self.folder_picker.is_some()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
+        }
+    }
+
+    fn finish_pick(&mut self, open: bool, folder: Option<PathBuf>) {
+        if let Some(folder) = folder {
+            if open {
+                self.open(folder);
+            } else {
+                self.remember(folder);
+            }
         }
     }
 
@@ -229,7 +291,10 @@ impl Launcher {
                     self.new_window();
                 }
                 ui.separator();
-                if ui.button("Open folder...").clicked() {
+                if ui
+                    .add_enabled(!self.picking_folder(), Button::new("Open folder..."))
+                    .clicked()
+                {
                     self.pick(true);
                 }
                 ui.menu_button("Open recent", |ui| self.recent(ui));
@@ -387,6 +452,9 @@ impl Launcher {
         }
         ui.add_space(theme::S6);
         ui.horizontal(|ui| {
+            if self.picking_folder() {
+                ui.disable();
+            }
             let open = widgets::primary_button(ui, Some(icons::FOLDER_OPEN), "Open folder...");
             let add = widgets::button(ui, Some(icons::FOLDER_PLUS), "Add folder...");
             // Tab can reach a button that is scrolled out of view.
@@ -500,6 +568,8 @@ impl eframe::App for Launcher {
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        #[cfg(target_os = "linux")]
+        self.receive_pick();
         // eframe paints a frame after `ui` returns, so a higher frame number means it is on screen.
         // A pass number would not do: a discarded pass repeats `logic` before anything is painted.
         if self
@@ -565,6 +635,13 @@ impl eframe::App for Launcher {
             .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(theme::M2, 2)))
             .show(ui, |ui| {
                 self.menu(ui);
+                #[cfg(target_os = "linux")]
+                if self.picking_folder() {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Waiting for the folder picker…");
+                    });
+                }
                 if self.open.is_some()
                     && let Some(error) = &self.error
                 {
@@ -725,6 +802,56 @@ fn format(workspaces: &[PathBuf]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn folder_picker_runs_off_thread_and_cancels_without_changing_the_workspace() {
+        use std::{
+            thread,
+            time::{Duration, Instant},
+        };
+
+        let mut launcher = Launcher::new(&egui::Context::default(), None, false, false);
+        let ui_thread = thread::current().id();
+        let (started, running) = mpsc::channel();
+        let (cancel, dismiss) = mpsc::channel();
+        let timeout = Duration::from_secs(5);
+        launcher.start_pick(true, move || {
+            started.send(thread::current().id()).unwrap();
+            dismiss.recv_timeout(timeout).unwrap();
+            None
+        });
+        assert_ne!(running.recv_timeout(timeout).unwrap(), ui_thread);
+        launcher.receive_pick();
+        assert!(launcher.picking_folder());
+        launcher.start_pick(false, || panic!("a second picker should not start"));
+
+        cancel.send(()).unwrap();
+        let deadline = Instant::now() + timeout;
+        while launcher.picking_folder() {
+            assert!(Instant::now() < deadline, "folder picker never finished");
+            launcher.receive_pick();
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(launcher.open.is_none());
+        assert!(launcher.workspaces.is_empty());
+        assert!(launcher.error.is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn lost_folder_picker_reports_an_error_and_can_be_retried() {
+        let mut launcher = Launcher::new(&egui::Context::default(), None, false, false);
+        let (sender, receiver) = mpsc::channel();
+        launcher.folder_picker = Some(receiver);
+        drop(sender);
+        launcher.receive_pick();
+        assert!(!launcher.picking_folder());
+        assert_eq!(
+            launcher.error.as_deref(),
+            Some("Could not open the folder picker. Try again.")
+        );
+    }
 
     #[test]
     fn protected_paths_and_interleaved_edits() {

@@ -48,14 +48,22 @@ fn main() -> eframe::Result {
     if platform::TRANSPARENT && result.is_err() {
         result = run(folder, false, updated);
     }
-    // Release builds have no console, so a failed window start would otherwise close silently.
     if let Err(error) = &result {
+        #[cfg(target_os = "linux")]
+        let message = format!(
+            "MAX could not start its window. Run it in a Wayland or X11 desktop session with OpenGL 2.0 or newer.\n\n{error}"
+        );
+        #[cfg(not(target_os = "linux"))]
+        let message = format!(
+            "MAX could not start its window. It needs a graphics driver with OpenGL 2.0 or newer.\n\n{error}"
+        );
+        // The same display failure can prevent the Linux error dialog from opening.
+        #[cfg(target_os = "linux")]
+        eprintln!("{message}");
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)
             .set_title("Multi-Agent Explorer")
-            .set_description(format!(
-                "MAX could not start its window. It needs a graphics driver with OpenGL 2.0 or newer.\n\n{error}"
-            ))
+            .set_description(message)
             .show();
     }
     result
