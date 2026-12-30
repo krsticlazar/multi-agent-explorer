@@ -6,6 +6,8 @@ See every Claude Code and Codex session in a project folder: what is running, wh
 
 MAX is a small desktop app in a single file. It only reads: it never starts, stops or messages an agent, never changes your project, and uses no AI tokens.
 
+MAX writes its own data only to its configuration directory and update files. Graphics drivers may independently write shader caches to user-configured cache locations. Keep those locations outside monitored projects, `~/.claude` and `~/.codex`.
+
 ## Download
 
 **[Get MAX v0.1.7 for Windows](https://github.com/krsticlazar/multi-agent-explorer/releases/tag/v0.1.7)** (x86-64)
@@ -26,6 +28,8 @@ MAX loads the display libraries at runtime. Use the packages for your session. X
 | Wayland (`libwayland-client.so.0`, `libwayland-egl.so.1`, `libEGL.so.1`, `libxkbcommon.so.0`) | `libwayland-client0`, `libwayland-egl1`, `libegl1`, `libxkbcommon0` | `libwayland-client`, `libwayland-egl`, `libglvnd-egl`, `libxkbcommon` | `wayland`, `libglvnd`, `libxkbcommon` | `libwayland-client0`, `libwayland-egl1`, `libglvnd`, `libxkbcommon0` |
 | Portal file chooser (`libdbus-1.so.3`) | `libdbus-1-3` | `dbus-libs` | `dbus` | `libdbus-1-3` |
 
+On Debian and Ubuntu, install `libgl1-mesa-dri` if you use Mesa software rendering on X11 or Wayland.
+
 For the file chooser, use `xdg-desktop-portal` with a backend that provides the file chooser for your desktop, or use `zenity`. Opening links requires `xdg-utils` for `xdg-open`.
 
 Download `max-<ver>-linux-x86_64.tar.gz` and `SHA256SUMS.txt` from the same Linux release. Run these commands in the download directory, replacing `<ver>` with the version you downloaded.
@@ -38,7 +42,7 @@ cd "max-$ver-linux-x86_64" &&
 ./install.sh
 ```
 
-Open **Multi-Agent Explorer** from your applications menu or run `~/.local/bin/max`. The installer puts the binary, launcher and icon under `~/.local` and warns if it cannot resolve runtime libraries for your session. To remove those three files, run `./install.sh --uninstall` from the extracted folder. Your saved workspace list stays in place.
+Open **Multi-Agent Explorer** from your applications menu or run `~/.local/bin/max`. The installer puts the binary, launcher and icon under `~/.local` and warns if it cannot resolve runtime libraries for your session. Run `./install.sh --uninstall` from the extracted folder to remove the binary, launcher, icon and any leftover updater files (`max.update-lock`, `max.update-old` and `max.update-new`). Your saved workspace list stays in place.
 
 ## What you see
 

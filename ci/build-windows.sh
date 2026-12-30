@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+cd -- "$(dirname -- "$0")/.."
+changes=$(git --no-optional-locks status --porcelain --untracked-files=normal)
+if [[ -n $changes ]]; then
+    echo "Build the Windows candidate from a clean working tree." >&2
+    exit 1
+fi
+commit=$(git rev-parse --verify HEAD)
+
 case $(uname -s) in
     MINGW*|MSYS*) ;;
     *)
@@ -9,12 +17,14 @@ case $(uname -s) in
         ;;
 esac
 
-cd -- "$(dirname -- "$0")/.."
 dist_dir=target/dist/windows
 if [[ -e $dist_dir || -L $dist_dir ]]; then
     echo "Move the existing $dist_dir directory before building another candidate." >&2
     exit 1
 fi
+
+printf 'Commit: %s\n' "$commit"
+rustc --version
 
 target=x86_64-pc-windows-msvc
 version=$(awk -F '"' '/^version = "/ { print $2; exit }' Cargo.toml)

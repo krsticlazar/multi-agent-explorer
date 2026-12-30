@@ -2,6 +2,13 @@
 set -euo pipefail
 
 repo_dir=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+changes=$(git -C "$repo_dir" --no-optional-locks status --porcelain --untracked-files=normal)
+if [[ -n $changes ]]; then
+    echo "Build the Linux candidate from a clean working tree." >&2
+    exit 1
+fi
+commit=$(git -C "$repo_dir" rev-parse --verify HEAD)
+
 if [[ $(uname -m) != x86_64 || $(podman info --format '{{.Host.Security.Rootless}}') != true ]]; then
     echo "Build the Linux candidate with rootless Podman on x86_64." >&2
     exit 1
@@ -17,6 +24,7 @@ mkdir -p -- "$dist_dir"
 worktree_key=$(printf '%s' "$repo_dir" | sha256sum)
 worktree_key=${worktree_key%% *}
 image=localhost/max-ci-linux:latest
+printf 'Commit: %s\n' "$commit"
 podman build --file "$repo_dir/ci/Containerfile.linux" --tag "$image" "$repo_dir/ci"
 
 # Use the same build cache as ci/check.sh and keep the source mount read-only.
@@ -28,6 +36,7 @@ podman run --rm -i --security-opt label=disable \
 set -euo pipefail
 XDG_CONFIG_HOME=$(mktemp -d)
 export XDG_CONFIG_HOME
+rustc --version
 
 target=x86_64-unknown-linux-gnu
 version=$(awk -F '"' '/^version = "/ { print $2; exit }' Cargo.toml)

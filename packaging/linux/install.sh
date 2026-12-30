@@ -74,7 +74,8 @@ case $#:$* in
         printf 'Installed Multi-Agent Explorer in %s\n' "$prefix"
         ;;
     1:--uninstall)
-        rm -f -- "$binary" "$desktop" "$icon"
+        rm -f -- "$binary" "$desktop" "$icon" \
+            "${binary}.update-lock" "${binary}.update-old" "${binary}.update-new"
         printf 'Uninstalled Multi-Agent Explorer from %s\n' "$prefix"
         ;;
     *)

@@ -243,8 +243,22 @@ impl Launcher {
 
     /// A separate process with its own scanner, so two windows can watch two workspaces.
     fn new_window(&mut self) {
-        let spawned =
-            crate::update::current_exe().and_then(|exe| std::process::Command::new(exe).spawn());
+        let spawned = crate::update::current_exe().and_then(|exe| {
+            let mut command = std::process::Command::new(exe);
+            #[cfg(target_os = "linux")]
+            {
+                // Start the waiter first so every launched child can be reaped off the UI thread.
+                let (sender, receiver) = mpsc::channel::<std::process::Child>();
+                std::thread::Builder::new().spawn(move || {
+                    if let Ok(mut child) = receiver.recv() {
+                        let _ = child.wait();
+                    }
+                })?;
+                sender.send(command.spawn()?).map_err(io::Error::other)
+            }
+            #[cfg(not(target_os = "linux"))]
+            command.spawn().map(|_| ())
+        });
         if let Err(error) = spawned {
             self.error = Some(format!("Could not open a new window: {error}"));
         }
