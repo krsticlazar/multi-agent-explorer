@@ -14,6 +14,10 @@ use super::{explorer, icons, theme, widgets};
 use crate::update::{self, Progress, Release};
 
 const MIB: u64 = 1024 * 1024;
+#[cfg(target_os = "linux")]
+const NOTICE: &str = "MAX will restart this window. Other MAX windows will keep using the old version \
+until you restart them. Your workspaces and running coding agents will not be affected.";
+#[cfg(not(target_os = "linux"))]
 const NOTICE: &str = "MAX will close its open windows, install the update and restart automatically. \
 Your workspaces and running coding agents will not be affected.";
 
@@ -87,6 +91,16 @@ impl Updater {
                 }
             }
         }
+        // The updater must stay alive to roll back an unconfirmed start.
+        #[cfg(target_os = "linux")]
+        if matches!(
+            self.stage,
+            Stage::Installing(Progress::PreparingRestart | Progress::Updating)
+        ) && self.install.is_some()
+            && ctx.input(|i| i.viewport().close_requested())
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
     }
 
     /// Right end of the menu bar; nothing until a release is known.
@@ -128,7 +142,12 @@ impl Updater {
                         widgets::property_row(ui, "Latest version", |ui| {
                             mono(ui, &release.version.to_string());
                         });
-                        widgets::property_row(ui, "Platform", |ui| text(ui, "Windows x64"));
+                        let platform = if cfg!(target_os = "linux") {
+                            "Linux x64"
+                        } else {
+                            "Windows x64"
+                        };
+                        widgets::property_row(ui, "Platform", |ui| text(ui, platform));
                         widgets::property_row(ui, "Download size", |ui| {
                             text(ui, &size(release.asset_size));
                         });

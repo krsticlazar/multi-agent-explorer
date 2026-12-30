@@ -1,6 +1,6 @@
 //! Self-update. One startup check of the latest GitHub release; after the user approves, a
 //! download next to the exe, SHA-256 and minisign (Ed25519) verification, and an in-place
-//! replacement of the running exe. Only Windows x86-64 has release assets, so `check` returns
+//! replacement of the running exe. Windows and Linux x86-64 have release assets, so `check` returns
 //! `None` elsewhere; parsing and verification stay platform independent.
 //!
 //! Contract (owned by the orchestrator, keep signatures stable):
@@ -16,17 +16,19 @@ mod windows;
 
 #[cfg(target_os = "linux")]
 use linux::install_at;
+#[cfg(target_os = "linux")]
+pub use linux::{after_first_frame, current_exe, startup};
 #[cfg(windows)]
 use windows::install_at;
 #[cfg(windows)]
 pub use windows::{after_first_frame, startup};
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn startup(_: bool) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn after_first_frame(_: bool) -> Option<fn()> {
     None
 }
@@ -48,6 +50,7 @@ pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 
 /// The path of the running exe, also after an update renamed it. Use this instead of
 /// `std::env::current_exe`.
+#[cfg(not(target_os = "linux"))]
 pub fn current_exe() -> std::io::Result<std::path::PathBuf> {
     let exe = std::env::current_exe();
     #[cfg(windows)]
@@ -62,8 +65,11 @@ pub const RELEASE_PUBLIC_KEY: &str = "RWRCp+EsSJNILUv+XQdDZzlxg2NHM1sLlbiN2PY2Hq
 
 const REPO: &str = "krsticlazar/multi-agent-explorer";
 const MAX_EXE_SIZE: u64 = 64 << 20;
-/// Only Windows x86-64 has release assets.
-const SUPPORTED: bool = cfg!(all(windows, target_arch = "x86_64"));
+/// Windows and Linux x86-64 have release assets.
+const SUPPORTED: bool = cfg!(all(
+    any(windows, target_os = "linux"),
+    target_arch = "x86_64"
+));
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Version {
@@ -109,7 +115,7 @@ pub struct Release {
     pub version: Version,
     /// GitHub release page, opened by "View release notes".
     pub page_url: String,
-    /// `max-<ver>-windows-x86_64.exe`.
+    /// Exact platform filename in the signed checksum list.
     pub asset_name: String,
     pub asset_url: String,
     pub asset_size: u64,
@@ -136,10 +142,15 @@ struct Endpoints {
     https_only: bool,
 }
 
+#[cfg(target_os = "linux")]
+const RELEASES: &str = "releases";
+#[cfg(not(target_os = "linux"))]
+const RELEASES: &str = "releases/latest";
+
 fn endpoints() -> Endpoints {
     #[allow(unused_mut)]
     let mut endpoints = Endpoints {
-        api: format!("https://api.github.com/repos/{REPO}/releases/latest"),
+        api: format!("https://api.github.com/repos/{REPO}/{RELEASES}"),
         base: format!("https://github.com/{REPO}"),
         key: RELEASE_PUBLIC_KEY.to_owned(),
         https_only: true,
@@ -149,7 +160,7 @@ fn endpoints() -> Endpoints {
     {
         if let Ok(server) = std::env::var("MAX_UPDATE_SERVER") {
             let server = server.trim_end_matches('/');
-            endpoints.api = format!("{server}/repos/{REPO}/releases/latest");
+            endpoints.api = format!("{server}/repos/{REPO}/{RELEASES}");
             endpoints.base = format!("{server}/{REPO}");
             endpoints.https_only = false;
         }
@@ -191,6 +202,16 @@ pub fn parse_release(json: &[u8], current: Version, base: &str) -> Result<Option
     }
 
     let asset_name = format!("max-{version}-windows-x86_64.exe");
+    validate_assets(&root, base, tag, version, asset_name)
+}
+
+fn validate_assets(
+    root: &Value,
+    base: &str,
+    tag: &str,
+    version: Version,
+    asset_name: String,
+) -> Result<Option<Release>, String> {
     let sums_name = "SHA256SUMS.txt";
     let signature_name = "SHA256SUMS.txt.minisig";
     let assets = root["assets"].as_array().map_or(&[][..], Vec::as_slice);
@@ -360,10 +381,17 @@ fn check_at(endpoints: &Endpoints) -> Option<Release> {
         ("Accept", "application/vnd.github+json"),
         ("X-GitHub-Api-Version", "2022-11-28"),
     ];
-    let json = get_capped(&endpoints.api, 1 << 20, &http, &headers).ok()?;
-    parse_release(&json, Version::current(), &endpoints.base)
-        .ok()
-        .flatten()
+    #[cfg(target_os = "linux")]
+    {
+        linux::check_pages(endpoints, http, &headers)
+    }
+    #[cfg(windows)]
+    {
+        let json = get_capped(&endpoints.api, 1 << 20, &http, &headers).ok()?;
+        parse_release(&json, Version::current(), &endpoints.base)
+            .ok()
+            .flatten()
+    }
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
@@ -371,7 +399,7 @@ fn check_at(_: &Endpoints) -> Option<Release> {
     None
 }
 
-/// Blocking: download, verify, then replace this exe and restart (Windows). `reopen` is the
+/// Blocking: download, verify, then replace this exe and restart. `reopen` is the
 /// workspace folder the new process opens. Errors are readable sentences for the dialog.
 pub fn install(
     release: &Release,
@@ -379,7 +407,7 @@ pub fn install(
     progress: &dyn Fn(Progress),
 ) -> Result<(), String> {
     if !SUPPORTED {
-        return Err("Automatic updates are available on Windows only.".to_owned());
+        return Err("Automatic updates require Windows or Linux x86-64.".to_owned());
     }
     install_at(&endpoints(), release, reopen, progress)
 }
@@ -484,7 +512,7 @@ fn install_at(
     _: Option<&Path>,
     _: &dyn Fn(Progress),
 ) -> Result<(), String> {
-    Err("Automatic updates are available on Windows only.".to_owned())
+    Err("Automatic updates require Windows or Linux x86-64.".to_owned())
 }
 
 #[cfg(test)]
@@ -724,6 +752,12 @@ mod tests {
         // MAX_UPDATE_* are not set by the test run, so this is the production configuration.
         if std::env::var_os("MAX_UPDATE_SERVER").is_none() {
             let endpoints = endpoints();
+            #[cfg(target_os = "linux")]
+            assert_eq!(
+                endpoints.api,
+                "https://api.github.com/repos/krsticlazar/multi-agent-explorer/releases"
+            );
+            #[cfg(not(target_os = "linux"))]
             assert_eq!(
                 endpoints.api,
                 "https://api.github.com/repos/krsticlazar/multi-agent-explorer/releases/latest"
@@ -791,7 +825,7 @@ mod tests {
 
         fn endpoints_at(origin: &str, key: &str) -> Endpoints {
             Endpoints {
-                api: format!("{origin}/repos/krsticlazar/multi-agent-explorer/releases/latest"),
+                api: format!("{origin}/repos/krsticlazar/multi-agent-explorer/{RELEASES}"),
                 base: format!("{origin}/krsticlazar/multi-agent-explorer"),
                 key: key.to_owned(),
                 https_only: false,
@@ -804,6 +838,84 @@ mod tests {
             response("200 OK", "Content-Type: application/json\r\n", &body)
         }
 
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn linux_checks_all_pages_and_selects_highest_stable_release() {
+            let (origin, requests) = serve(|origin, path| {
+                let base = format!("{origin}/{REPO}");
+                let linux = |version: &str| {
+                    let tag = format!("linux-v{version}");
+                    let name = format!("max-{version}-linux-x86_64");
+                    let mut entry = release_json(&base, &tag);
+                    entry["assets"][0]["name"] = json!(name);
+                    entry["assets"][0]["browser_download_url"] =
+                        json!(format!("{base}/releases/download/{tag}/{name}"));
+                    entry
+                };
+                if path.ends_with("per_page=30&page=1") {
+                    let mut draft = linux("99.0.0");
+                    draft["draft"] = json!(true);
+                    let mut preview = linux("98.0.0");
+                    preview["prerelease"] = json!(true);
+                    let mut body = serde_json::to_vec(&[
+                        draft,
+                        preview,
+                        linux("9.9.9"),
+                        release_json(&base, "v100.0.0"),
+                    ])
+                    .unwrap();
+                    body.resize((1 << 20) + 1, b' ');
+                    response(
+                        "200 OK",
+                        "Link: <https://invalid.example/>; rel=\"next\"\r\n",
+                        &body,
+                    )
+                } else if path.ends_with("per_page=30&page=2") {
+                    let mut offsite = linux("80.0.0");
+                    offsite["assets"][0]["browser_download_url"] =
+                        json!("https://invalid.example/");
+                    let body = serde_json::to_vec(&[
+                        linux("10.0.0"),
+                        linux("12.0.0-rc"),
+                        linux("09.30.0"),
+                        linux("9.10.0"),
+                        offsite,
+                    ])
+                    .unwrap();
+                    response("200 OK", "", &body)
+                } else {
+                    response("404 Not Found", "", b"")
+                }
+            });
+            let release = check_at(&endpoints_at(&origin, "test")).unwrap();
+            assert_eq!(release.version, v("10.0.0"));
+            assert_eq!(release.asset_name, "max-10.0.0-linux-x86_64");
+            assert!(
+                release
+                    .signature_url
+                    .ends_with("/linux-v10.0.0/SHA256SUMS.txt.minisig")
+            );
+            let requests = requests.lock().unwrap();
+            assert_eq!(requests.len(), 2);
+            assert!(requests[0].starts_with(&format!("GET /repos/{REPO}/releases?")));
+        }
+
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn linux_rejects_oversized_and_unending_lists() {
+            let (origin, _) = serve(|_, _| {
+                let mut bytes = b"[]".to_vec();
+                bytes.resize((2 << 20) + 1, b' ');
+                response("200 OK", "", &bytes)
+            });
+            assert!(check_at(&endpoints_at(&origin, "test")).is_none());
+            let (origin, requests) =
+                serve(|_, _| response("200 OK", "Link: </>; rel=\"next\"\r\n", b"[]"));
+            assert!(check_at(&endpoints_at(&origin, "test")).is_none());
+            assert_eq!(requests.lock().unwrap().len(), 20);
+        }
+
+        #[cfg(windows)]
         #[test]
         fn check_reads_the_latest_release() {
             let (origin, requests) = serve(latest);
