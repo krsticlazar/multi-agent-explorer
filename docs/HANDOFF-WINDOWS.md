@@ -1,6 +1,6 @@
 # MAX Windows release handoff
 
-Read this handoff from `main` and keep that copy open while working from the detached release commit. The copy at the release commit retains the `RELEASE_COMMIT` placeholder. Use the full release SHA recorded on `main` in the two command blocks below. Both candidates come from that commit and take their version from its `Cargo.toml`. Use a USB stick that both systems can read, such as an exFAT stick labeled `MAXRELEASE`.
+Read this handoff from `main` and keep that copy open while working from the detached release commit. The release commit is `c56a06b1ffa82a187bd40da54f59347d58830a6b`, already filled into the command blocks below (the copy inside that commit still has a placeholder). Both candidates come from that commit and take their version from its `Cargo.toml`. Use a USB stick that both systems can read, such as an exFAT stick labeled `MAXRELEASE`.
 
 ## Build, test and sign on Windows
 
@@ -9,7 +9,7 @@ Use x64 Windows with Git, PowerShell 7.4 or newer, rustup with stable Rust, mini
 In the Windows PowerShell session, start in a writable directory where `max-release` is available. The production `minisign.key` lives offline outside the repository. Use its existing path as supplied by the owner, on separate offline media if needed. Keep it off the release-transfer USB and out of the checkout.
 
 ```powershell
-$commit = 'RELEASE_COMMIT'
+$commit = 'c56a06b1ffa82a187bd40da54f59347d58830a6b'
 $signingKey = 'K:\offline\minisign.key' # Use the actual offline path.
 git clone --no-checkout https://github.com/krsticlazar/multi-agent-explorer.git max-release
 Set-Location max-release
@@ -40,7 +40,7 @@ On Linux, open a terminal at the repository root and run `bash` first. That star
 
 ```bash
 set -euo pipefail
-commit='RELEASE_COMMIT'
+commit='c56a06b1ffa82a187bd40da54f59347d58830a6b'
 repo=krsticlazar/multi-agent-explorer
 usb="/run/media/$USER/MAXRELEASE/MAX-Windows"
 linux_key='/path/to/offline/minisign.key'
