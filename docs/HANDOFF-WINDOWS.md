@@ -1,6 +1,6 @@
 # MAX Windows release handoff
 
-Read this handoff from `main` and keep that copy open while working from the detached release commit. The release commit is `05b64cf141bda18de844866dae767bac822fc229`, already filled into the command blocks below (the copy inside that commit still has a placeholder). Both candidates come from that commit and take their version from its `Cargo.toml`. Use a USB stick that both systems can read, such as an exFAT stick labeled `MAXRELEASE`.
+Read this handoff from `main` and keep that copy open while working from the detached release commit. The release commit is `05b64cf141bda18de844866dae767bac822fc229`, already filled into the command blocks below (the copy of this handoff inside that commit is outdated; do not use it). Both candidates come from that commit and take their version from its `Cargo.toml`. Use a USB stick that both systems can read, such as an exFAT stick labeled `MAXRELEASE`.
 
 Use [minisign 2.x](https://github.com/jedisct1/minisign/releases/tag/2.0.1) on both Windows and Linux. Check with `minisign -v`. The official `minisign-2.0.1-win64.zip` contains `minisign.exe` in both `minisign-win64\x86_64` and `minisign-win64\aarch64`. Extract it and put the x86_64 directory on the Windows session's `PATH`. On Linux use `minisign-linux/x86_64/minisign` from `minisign-2.0.1-linux.tar.gz` if the distribution still ships 0.x.
 
@@ -166,6 +166,14 @@ Wait for the Bash prompt to return after pasting the definitions above. Paste th
 ```bash
 publish_releases
 ```
+
+When you are done with the release commit, return to `main` from the repository root. That commit still tracks the local agent folders, so switching back removes them; this restores them:
+
+```bash
+git switch main && git archive 05b64cf141bda18de844866dae767bac822fc229 .agents .claude | tar -x
+```
+
+Never sign or publish anything from `target/dist/linux.old-c56a06b`.
 
 After publishing, run the following in the same session. Expect the Windows tag from `releases/latest`, even if only Linux shipped. For each release you published, expect a stable public release, a remote tag pointing to the release commit, and verified downloads.
 
