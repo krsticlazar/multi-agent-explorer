@@ -1,6 +1,6 @@
 # MAX Windows release handoff
 
-Read this handoff from `main` and keep that copy open while working from the detached release commit. The release commit is `c56a06b1ffa82a187bd40da54f59347d58830a6b`, already filled into the command blocks below (the copy inside that commit still has a placeholder). Both candidates come from that commit and take their version from its `Cargo.toml`. Use a USB stick that both systems can read, such as an exFAT stick labeled `MAXRELEASE`.
+Read this handoff from `main` and keep that copy open while working from the detached release commit. The release commit is `05b64cf141bda18de844866dae767bac822fc229`, already filled into the command blocks below (the copy inside that commit still has a placeholder). Both candidates come from that commit and take their version from its `Cargo.toml`. Use a USB stick that both systems can read, such as an exFAT stick labeled `MAXRELEASE`.
 
 Use [minisign 2.x](https://github.com/jedisct1/minisign/releases/tag/2.0.1) on both Windows and Linux. Check with `minisign -v`. The official `minisign-2.0.1-win64.zip` contains `minisign.exe` in both `minisign-win64\x86_64` and `minisign-win64\aarch64`. Extract it and put the x86_64 directory on the Windows session's `PATH`. On Linux use `minisign-linux/x86_64/minisign` from `minisign-2.0.1-linux.tar.gz` if the distribution still ships 0.x.
 
@@ -11,7 +11,7 @@ Use x64 Windows with Git, PowerShell 7.4 or newer, rustup with stable Rust, mini
 In the Windows PowerShell session, start in a writable directory where `max-release` is available. The script defaults to `%USERPROFILE%\.minisign\max.key`. Keep the private key off the transfer USB and out of the checkout.
 
 ```powershell
-$commit = 'c56a06b1ffa82a187bd40da54f59347d58830a6b'
+$commit = '05b64cf141bda18de844866dae767bac822fc229'
 git clone --no-checkout https://github.com/krsticlazar/multi-agent-explorer.git max-release
 Set-Location max-release
 git switch --detach $commit
@@ -42,7 +42,7 @@ On Linux, open a terminal at the repository root and run `bash` first. That star
 
 ```bash
 set -euo pipefail
-commit='c56a06b1ffa82a187bd40da54f59347d58830a6b'
+commit='05b64cf141bda18de844866dae767bac822fc229'
 repo=krsticlazar/multi-agent-explorer
 usb="/run/media/$USER/MAXRELEASE/MAX-Windows"
 linux_key="$HOME/.minisign/max.key"

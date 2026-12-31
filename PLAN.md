@@ -151,7 +151,7 @@ Done on `gui-redesign` (2026-12-21, shipped in v0.1.2)
 - Session rows show tree rails with elbows for subagents, status pills, animated hover and selection; details are grouped into sections; the overview uses glass cards; the launcher has the app icon, a scrollable workspace card and an empty state. Behavior, wording, filters, tree order and virtualization are unchanged; `--dump` output matches main.
 - Motion: hover, press, selection, tab slide and panel fades through `motion.rs`, repainting only while they move. Running lamps breathe at 10 fps only while one is on screen (release build: 4.06% of one core idle without a Running lamp vs 4.01% on main; 7.19% vs 4.22% with one).
 - Windows 11 Mica behind a translucent backdrop (`window-vibrancy`), with an opaque fallback and an opaque-window retry at startup.
-- Project skills vendored for Claude Code and Codex: frontend-design (Apache-2.0) and egui, egui-ui-design, egui-review, egui-kittest (MIT AND BSD-3-Clause) in `.claude/skills/` and `.agents/skills/`.
+- Project skills vendored for Claude Code and Codex: frontend-design (Apache-2.0) and egui, egui-ui-design, egui-review, egui-kittest (MIT AND BSD-3-Clause) in `.claude/skills/` and `.agents/skills/`. Since 2026-12-31 they are local only: `.claude/` and `.agents/` are untracked and ignored (owner request).
 
 Done on `collapse-subagents` (2026-12-21, shipped in v0.1.3)
 - Subagent groups in the Sessions list collapse behind a chevron, collapsed by default. A collapsed parent shows the count of hidden sessions and, if any is Running, a Running lamp with the running count. Expand all / Collapse all sits next to the search field.
