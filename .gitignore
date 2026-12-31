@@ -13,3 +13,7 @@
 .env
 .env.*
 *.pem
+
+# Local agent tooling
+/.agents/
+/.claude/
