@@ -1,5 +1,5 @@
 //! Self-update. One startup check of the latest GitHub release; after the user approves, a
-//! download next to the exe, SHA-256 and minisign (Ed25519) verification, and an in-place
+//! download next to the exe, SHA-256 and minisign (SLH-DSA-SHA2-128s) verification, and an in-place
 //! replacement of the running exe. Windows and Linux x86-64 have release assets, so `check` returns
 //! `None` elsewhere; parsing and verification stay platform independent.
 //!
@@ -60,10 +60,10 @@ pub fn current_exe() -> std::io::Result<std::path::PathBuf> {
     exe
 }
 
-/// Minisign Ed25519 public key (the base64 line of `minisign.pub`) that signs `SHA256SUMS.txt`.
+/// Minisign SLH-DSA-SHA2-128s public key (the base64 line of `max.pub`) that signs `SHA256SUMS.txt`.
 /// The private half stays with the owner (docs/RELEASING.md). With an empty key, release builds
 /// never check for updates and make no network request.
-pub const RELEASE_PUBLIC_KEY: &str = "RWRCp+EsSJNILUv+XQdDZzlxg2NHM1sLlbiN2PY2HqczGlOSHMjyhM22";
+pub const RELEASE_PUBLIC_KEY: &str = "U0yps5VpKMpy4Q7ORbuYcZoEHFGBeyCGQaPc0qo84Sm5Q6e4buJeRed5";
 
 const REPO: &str = "krsticlazar/multi-agent-explorer";
 const MAX_EXE_SIZE: u64 = 64 << 20;
@@ -527,6 +527,8 @@ mod tests {
     const SUMS: &str = include_str!("../../tests/fixtures/update/SHA256SUMS.txt");
     const SIGNATURE: &str = include_str!("../../tests/fixtures/update/SHA256SUMS.txt.minisig");
     const TEST_KEY: &str = include_str!("../../tests/fixtures/update/test.pub");
+    const SLH_SIGNATURE: &str = include_str!("../../tests/fixtures/update/slh.minisig");
+    const SLH_KEY: &str = include_str!("../../tests/fixtures/update/slh.pub");
     const OTHER_KEY: &str = include_str!("../../tests/fixtures/update/other.pub");
 
     fn v(text: &str) -> Version {
@@ -732,6 +734,20 @@ mod tests {
             assert_eq!(sums_entry(&text, EXE), None, "{text:?}");
         }
         assert_eq!(sums_entry(SUMS, EXE).map(|h| h[0]), Some(0x68));
+    }
+
+    #[test]
+    fn slh_dsa_manifest_authenticates_the_trusted_comment() {
+        minisign_verify::PublicKey::from_base64(RELEASE_PUBLIC_KEY).unwrap();
+        let key = key_line(SLH_KEY);
+        assert_eq!(
+            verify_signature(SUMS.as_bytes(), SLH_SIGNATURE, key),
+            Ok(())
+        );
+        let changed = SLH_SIGNATURE.replace("Windows", "Linux");
+        assert!(verify_signature(SUMS.as_bytes(), &changed, key).is_err());
+        assert!(verify_signature(b"changed", SLH_SIGNATURE, key).is_err());
+        assert!(verify_signature(SUMS.as_bytes(), SLH_SIGNATURE, RELEASE_PUBLIC_KEY).is_err());
     }
 
     #[test]
@@ -992,7 +1008,7 @@ mod tests {
         ) -> (Result<(), String>, Vec<Progress>, bool) {
             let (origin, _) = serve(move |_, path| match path {
                 "/sums" => response("200 OK", "", SUMS.as_bytes()),
-                "/sig" => response("200 OK", "", SIGNATURE.as_bytes()),
+                "/sig" => response("200 OK", "", SLH_SIGNATURE.as_bytes()),
                 "/exe" => response("200 OK", "", &exe),
                 _ => response("404 Not Found", "", b""),
             });
@@ -1034,8 +1050,8 @@ mod tests {
         }
 
         #[test]
-        fn download_verifies_and_stages() {
-            let key = key_line(TEST_KEY);
+        fn download_verifies_slh_dsa_and_stages() {
+            let key = key_line(SLH_KEY);
             let size = PAYLOAD.len() as u64;
             let digest = sums_entry(SUMS, EXE);
             let (result, steps, kept) = download_case(PAYLOAD.to_vec(), key, size, digest);
@@ -1054,7 +1070,7 @@ mod tests {
 
         #[test]
         fn download_failures_leave_no_staging_file() {
-            let key = key_line(TEST_KEY);
+            let key = key_line(SLH_KEY);
             let size = PAYLOAD.len() as u64;
             let mut tampered = PAYLOAD.to_vec();
             tampered[0] ^= 1;

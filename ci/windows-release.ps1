@@ -6,9 +6,8 @@ param(
     [ValidatePattern('\A[0-9a-fA-F]{40}\z')]
     [string]$Commit,
 
-    [Parameter(Mandatory)]
     [ValidateNotNullOrEmpty()]
-    [string]$SigningKey
+    [string]$SigningKey = "$env:USERPROFILE\.minisign\max.key"
 )
 
 Set-StrictMode -Version Latest
@@ -50,6 +49,10 @@ try {
         throw "Move the existing $dist directory aside before running this script."
     }
     Get-Command -Name cargo, rustc, dumpbin, minisign -CommandType Application -ErrorAction Stop | Out-Null
+    $minisignVersion = & minisign -v 2>&1
+    if ($LASTEXITCODE -ne 0 -or "$minisignVersion" -notmatch '^minisign 2\.\d+\.\d+$') {
+        throw "MAX requires minisign 2.x for SLH-DSA signing. Found: $minisignVersion"
+    }
     $SigningKey = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($SigningKey)
 
     $versionMatch = [regex]::Match((Get-Content -Raw Cargo.toml), '(?m)^version = "(\d+\.\d+\.\d+)"\r?$')
@@ -179,8 +182,12 @@ try {
         $signature = "$sums.minisig"
         $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLowerInvariant()
         [IO.File]::WriteAllText((Join-Path $stage $sums), "$hash *$name`n")
-        Invoke-CheckedNative minisign @('-Sm', $sums, '-s', $SigningKey, '-x', $signature, '-t', "MAX $version Windows x86-64 $Commit")
-        Invoke-CheckedNative minisign @('-Vm', $sums, '-H', '-P', $publicKey, '-x', $signature)
+        $comment = "MAX $version Windows x86-64 $Commit"
+        Invoke-CheckedNative minisign @('-Sm', $sums, '-s', $SigningKey, '-x', $signature, '-t', $comment)
+        $signedComment = Invoke-CheckedNative minisign @('-Vm', $sums, '-H', '-Q', '-P', $publicKey, '-x', $signature)
+        if ($signedComment -cne $comment) {
+            throw 'Unexpected signed release comment.'
+        }
         $verifiedHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLowerInvariant()
         if ((Get-Content -Raw -LiteralPath $sums) -cne "$verifiedHash *$name`n") {
             throw 'The signed checksum manifest does not match the executable.'

@@ -12,7 +12,20 @@ MAX writes its own data only to its configuration directory and update files. Gr
 
 **[Get MAX for Windows](https://github.com/krsticlazar/multi-agent-explorer/releases/latest)** (x86-64)
 
-Download `max-<ver>-windows-x86_64.exe` and open it. There is no installer. Windows may show a SmartScreen warning, because the file has no paid Windows certificate. To check the file first, replace `<ver>` in `Get-FileHash .\max-<ver>-windows-x86_64.exe` with the version you downloaded and compare the output with `SHA256SUMS.txt` from the same release.
+Download `max-<ver>-windows-x86_64.exe`, `SHA256SUMS.txt` and `SHA256SUMS.txt.minisig` from the same release into an empty folder. To verify v0.1.8 or later, use [minisign 2.x](https://github.com/jedisct1/minisign/releases/tag/2.0.1) on your PATH and run PowerShell in that folder, replacing `<ver>` with the downloaded version.
+
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'
+    $exe = 'max-<ver>-windows-x86_64.exe'
+    minisign -Vm SHA256SUMS.txt -H -P 'U0yps5VpKMpy4Q7ORbuYcZoEHFGBeyCGQaPc0qo84Sm5Q6e4buJeRed5' -x SHA256SUMS.txt.minisig
+    if ($LASTEXITCODE -ne 0) { throw 'Invalid manifest signature' }
+    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash
+    if ((Get-Content -Raw SHA256SUMS.txt).TrimEnd() -ne "$hash *$exe") { throw 'Checksum mismatch' }
+}
+```
+
+Open the exe only after both checks pass. There is no installer. Windows may show a SmartScreen warning because the file has no paid Windows certificate.
 
 ### Linux (x86-64)
 
@@ -32,12 +45,12 @@ On Debian and Ubuntu, install `libgl1-mesa-dri` if you use Mesa software renderi
 
 For the file chooser, use `xdg-desktop-portal` with a backend that provides the file chooser for your desktop, or use `zenity`. Opening links requires `xdg-utils` for `xdg-open`.
 
-Install Minisign. Download `max-<ver>-linux-x86_64.tar.gz`, `SHA256SUMS.txt` and `SHA256SUMS.txt.minisig` from the same Linux release into a new empty directory. In that directory, replace `<ver>` below with the version you downloaded. The commands verify the manifest with MAX's trusted public key and require exactly one checksum for your archive before extracting it.
+Install [minisign 2.x](https://github.com/jedisct1/minisign/releases/tag/2.0.1) and check with `minisign -v`. Download `max-<ver>-linux-x86_64.tar.gz`, `SHA256SUMS.txt` and `SHA256SUMS.txt.minisig` from the same Linux release into a new empty directory. In that directory, replace `<ver>` below with the version you downloaded. The commands verify the manifest with MAX's trusted public key and require exactly one checksum for your archive before extracting it.
 
 ```sh
 ver='<ver>'
 archive="max-$ver-linux-x86_64.tar.gz"
-minisign -Vm SHA256SUMS.txt -P 'RWRCp+EsSJNILUv+XQdDZzlxg2NHM1sLlbiN2PY2HqczGlOSHMjyhM22' &&
+minisign -Vm SHA256SUMS.txt -H -P 'U0yps5VpKMpy4Q7ORbuYcZoEHFGBeyCGQaPc0qo84Sm5Q6e4buJeRed5' -x SHA256SUMS.txt.minisig &&
 entry=$(awk -v file="$archive" '
     substr($0, 65) == " *" file || substr($0, 65) == "  " file { print; count++ }
     END { if (count != 1) exit 1 }
@@ -116,7 +129,7 @@ MAX deletes nothing. **Want to delete sessions?** links to [MASKL](https://githu
 
 When a newer version exists, **Update available** appears in the menu bar. Nothing is downloaded until you click **Update & restart**. MAX then checks the release signature and the file's checksum, replaces itself and starts again. If the new version does not start, the old one is restored.
 
-The built-in updater is available on Windows from v0.1.4 and on Linux from v0.1.8. Replace Windows v0.1.3 and older by hand once.
+**Windows v0.1.4 through v0.1.7 cannot verify signatures made with the new key.** Close MAX and replace the exe manually once with v0.1.8 or later. You can then use **Update & restart** again. Windows v0.1.3 and older also require manual replacement.
 
 <details>
 <summary>How Windows updates work</summary>
@@ -126,7 +139,7 @@ The built-in updater is available on Windows from v0.1.4 and on Linux from v0.1.
 **The installation**, only after you click **Update & restart**:
 
 1. MAX downloads the new exe next to the running one as `<exe name>.update-new` (at most 64 MiB).
-2. It verifies the minisign (Ed25519) signature of `SHA256SUMS.txt` with a public key built into MAX, then the SHA-256 of the exe.
+2. It verifies the minisign (SLH-DSA-SHA2-128s) signature of `SHA256SUMS.txt` with a public key built into MAX, then the SHA-256 of the exe.
 3. It asks other MAX windows of the same exe to close. It never kills them; if one stays open for 15 seconds, the update stops and nothing is replaced.
 4. It renames the running exe to `<exe name>.update-old`, puts the new one in its place and starts it with the same folder open.
 5. If the new version does not confirm its start within 30 seconds, MAX stops it and restores the old exe. Otherwise the new version deletes the old file.

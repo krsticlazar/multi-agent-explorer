@@ -2,22 +2,23 @@
 
 Read this handoff from `main` and keep that copy open while working from the detached release commit. The release commit is `c56a06b1ffa82a187bd40da54f59347d58830a6b`, already filled into the command blocks below (the copy inside that commit still has a placeholder). Both candidates come from that commit and take their version from its `Cargo.toml`. Use a USB stick that both systems can read, such as an exFAT stick labeled `MAXRELEASE`.
 
+Use [minisign 2.x](https://github.com/jedisct1/minisign/releases/tag/2.0.1) on both Windows and Linux. Check with `minisign -v`. The official `minisign-2.0.1-win64.zip` contains `minisign.exe` in both `minisign-win64\x86_64` and `minisign-win64\aarch64`. Extract it and put the x86_64 directory on the Windows session's `PATH`. On Linux use `minisign-linux/x86_64/minisign` from `minisign-2.0.1-linux.tar.gz` if the distribution still ships 0.x.
+
 ## Build, test and sign on Windows
 
 Use x64 Windows with Git, PowerShell 7.4 or newer, rustup with stable Rust, minisign on `PATH`, and installed Visual Studio C++ Build Tools with a Windows SDK. From Start, open **x64 Native Tools Command Prompt for VS**, then run `pwsh -NoProfile` to keep the developer environment. Check that `dumpbin` and `minisign` resolve with `Get-Command dumpbin,minisign`. [Microsoft C++ command-line tools](https://learn.microsoft.com/en-us/cpp/build/building-on-the-command-line?view=msvc-170)
 
-In the Windows PowerShell session, start in a writable directory where `max-release` is available. The production `minisign.key` lives offline outside the repository. Use its existing path as supplied by the owner, on separate offline media if needed. Keep it off the release-transfer USB and out of the checkout.
+In the Windows PowerShell session, start in a writable directory where `max-release` is available. The script defaults to `%USERPROFILE%\.minisign\max.key`. Keep the private key off the transfer USB and out of the checkout.
 
 ```powershell
 $commit = 'c56a06b1ffa82a187bd40da54f59347d58830a6b'
-$signingKey = 'K:\offline\minisign.key' # Use the actual offline path.
 git clone --no-checkout https://github.com/krsticlazar/multi-agent-explorer.git max-release
 Set-Location max-release
 git switch --detach $commit
 rustup update stable
 rustup target add --toolchain stable x86_64-pc-windows-msvc
 rustup component add --toolchain stable clippy
-rustup run stable pwsh -NoProfile -File .\ci\windows-release.ps1 -Commit $commit -SigningKey $signingKey
+rustup run stable pwsh -NoProfile -File .\ci\windows-release.ps1 -Commit $commit
 ```
 
 Check that each setup command succeeds. If rerunning, use the verified checkout and move an existing `target\dist\windows` directory aside first. The script checks the clean tree and exact HEAD, runs native MSVC clippy and tests, and builds using the static CRT setting in `.cargo/config.toml`. It checks the PE version and DLL imports with DUMPBIN, checks `--dump` against two synthetic sessions, and waits for the first frame of the launcher with temporary config and agent folders. [Microsoft DUMPBIN /DEPENDENTS](https://learn.microsoft.com/en-us/cpp/build/reference/dependents?view=msvc-170)
@@ -29,7 +30,7 @@ Check that each setup command succeeds. If rerunning, use the verified checkout 
 3. Click **File → Close workspace**. Expect the saved **Smoke Project** row on the launcher. Click its **Remove** control and expect **No workspaces yet** again.
 4. Drag the title bar, resize from a corner, then maximize and restore. On a mixed-scale setup, drag the window between the displays in both directions and expect it to stay on the destination display, with readable text and usable controls. Record any hardware-dependent check you could not exercise.
 5. Close the window with **X**. If the checks passed, return to PowerShell and type `PASS`. Otherwise, stop the release and note the failure. If Windows shows a security prompt, inspect it for the exact local candidate and keep Defender and SmartScreen enabled.
-6. At the minisign prompt, enter the offline key password interactively. Expect `Verified Windows candidate:` followed by the output directory. That means the prehashed signature verified against the public key compiled into MAX and the signed checksum matched the exe. Minisign signs the checksum manifest. The exe has no Authenticode signature.
+6. At the minisign prompt, enter the key password interactively. Expect `Verified Windows candidate:` followed by the output directory. That means the prehashed signature verified against the public key compiled into MAX and the signed checksum matched the exe. Minisign signs the checksum manifest. The exe has no Authenticode signature.
 
 ### Bring back the Windows candidate
 
@@ -37,14 +38,14 @@ In File Explorer, open `max-release\target\dist\windows`. Copy `max-<ver>-window
 
 ## Verify the transfer and sign Linux
 
-On Linux, open a terminal at the repository root and run `bash` first. That starts a child shell so `set -e` returns you to the parent shell on error and leaves the terminal open. Confirm the commit printed by the completed `ci/build-linux.sh` run that produced `target/dist/linux`. If the candidate's commit is uncertain, preserve the existing directory by moving it aside and run `ci/build-linux.sh` from the exact clean checkout. Use the actual USB mount path and offline key path below. Keep the two checksum manifests in their respective platform directories. If `target/dist/windows` already exists, move it aside before running the transfer commands.
+On Linux, open a terminal at the repository root and run `bash` first. That starts a child shell so `set -e` returns you to the parent shell on error and leaves the terminal open. Confirm the commit printed by the completed `ci/build-linux.sh` run that produced `target/dist/linux`. If the candidate's commit is uncertain, preserve the existing directory by moving it aside and run `ci/build-linux.sh` from the exact clean checkout. Adjust the USB mount path as needed. The Linux signing key is `~/.minisign/max.key`. Keep the two checksum manifests in their respective platform directories. If `target/dist/windows` already exists, move it aside before running the transfer commands.
 
 ```bash
 set -euo pipefail
 commit='c56a06b1ffa82a187bd40da54f59347d58830a6b'
 repo=krsticlazar/multi-agent-explorer
 usb="/run/media/$USER/MAXRELEASE/MAX-Windows"
-linux_key='/path/to/offline/minisign.key'
+linux_key="$HOME/.minisign/max.key"
 
 git switch --detach "$commit"
 test "$(git rev-parse --verify HEAD)" = "$commit"
@@ -183,7 +184,7 @@ for tag in "${published_tags[@]}"; do
 done
 ```
 
-On Windows after publication, open a writable disposable copy of the previous public MAX build with its original release filename. Click **Update available → Update & restart**. Expect MAX to restart into the new version and the exe filename to carry the new version. Record the releases in `PLAN.md` after returning to Linux.
+**Windows v0.1.4 through v0.1.7 cannot verify signatures made with the new key.** Close MAX and replace the exe manually once with v0.1.8 or later. You can then use **Update & restart** again. Verify the Windows download and launch it manually after publication. Test the live updater from v0.1.8 when the next Windows release ships. Record the releases in `PLAN.md` after returning to Linux.
 
 ## Coverage
 

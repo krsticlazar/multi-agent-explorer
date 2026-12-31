@@ -19,17 +19,30 @@ Windows checks GitHub's `releases/latest` and requires the Windows executable an
 
 ## Sign and verify (owner)
 
-The owner created the production key on 2026-12-22. The private `minisign.key` is stored offline outside the repository, and its password is kept by the owner. Use the owner's actual path in place of `/path/to/minisign.key`. MAX trusts the key in `RELEASE_PUBLIC_KEY` in `src/update/mod.rs`. An empty value disables update checks in release builds.
+Use [minisign 2.x](https://github.com/jedisct1/minisign/releases/tag/2.0.1) on both Windows and Linux. Check with `minisign -v`. The official `minisign-2.0.1-win64.zip` contains `minisign.exe` in both `minisign-win64\x86_64` and `minisign-win64\aarch64`. Extract it and put the x86_64 directory on the Windows session's `PATH`. On Linux use `minisign-linux/x86_64/minisign` from `minisign-2.0.1-linux.tar.gz` if the distribution still ships 0.x.
 
-Run these commands separately from each platform's output directory. Enter the signing password interactively.
+MAX trusts the SLH-DSA-SHA2-128s key (`SL`, ID `E172CA286995B3A9`) in `RELEASE_PUBLIC_KEY` in `src/update/mod.rs`. The previous private key was lost. **Windows v0.1.4 through v0.1.7 cannot verify signatures made with the new key.** Close MAX and replace the exe manually once with v0.1.8 or later. You can then use **Update & restart** again.
+
+Keep the password-protected key outside the checkout at `%USERPROFILE%\.minisign\max.key` on Windows and `~/.minisign/max.key` on Linux. The [Windows handoff](HANDOFF-WINDOWS.md) covers PowerShell signing and transfer. For Bash or Git Bash, run the following in each candidate directory of the clean, tested release checkout. Set `platform` to `Windows` or `Linux` and enter the password interactively.
 
 ```sh
-minisign -Sm SHA256SUMS.txt -s /path/to/minisign.key
-minisign -Vm SHA256SUMS.txt -P '<RELEASE_PUBLIC_KEY from the release commit>'
-sha256sum -c SHA256SUMS.txt
+(
+    set -eu
+    platform=Linux
+    commit=$(git rev-parse HEAD)
+    ver=$(git show HEAD:Cargo.toml | sed -n 's/^version = "\([0-9][0-9.]*\)"$/\1/p')
+    public_key=$(git show HEAD:src/update/mod.rs | sed -n 's/^pub const RELEASE_PUBLIC_KEY: &str = "\(.*\)";$/\1/p')
+    test -n "$ver" && test -n "$public_key" || exit 1
+    comment="MAX $ver $platform x86-64 $commit"
+    test ! -e SHA256SUMS.txt.minisig
+    minisign -Sm SHA256SUMS.txt -s "$HOME/.minisign/max.key" -x SHA256SUMS.txt.minisig -t "$comment"
+    signed=$(minisign -Vm SHA256SUMS.txt -H -Q -P "$public_key" -x SHA256SUMS.txt.minisig)
+    test "$signed" = "$comment"
+    sha256sum -c SHA256SUMS.txt
+)
 ```
 
-With rsign2 0.7.0, use `rsign sign -s /path/to/minisign.key -x SHA256SUMS.txt.minisig SHA256SUMS.txt` and `rsign verify -p /path/to/minisign.pub -x SHA256SUMS.txt.minisig SHA256SUMS.txt`. If verifying with a public key file, confirm its second line equals `RELEASE_PUBLIC_KEY` in the release commit. MAX requires a prehashed signature, whose second line begins with `RU`.
+Minisign 2 defaults to `.minisig2` for SLH-DSA. Always specify MAX's `.minisig` filename with `-x`. SLH-DSA signs the manifest's SHA-256 digest and the trusted comment supplied with `-t`. Verification with `-H` requires prehashing and `-Q` prints the authenticated comment. MAX authenticates the comment and checks the asset name and checksum. The release checks also compare the comment to the expected version, platform and commit.
 
 ## Publish (owner)
 
@@ -71,7 +84,7 @@ For the optional Actions publish step, the owner signs locally and creates a com
 
 ## Key rotation
 
-- To generate a new key offline, use `minisign -G` or `rsign generate -E -p minisign.pub -s minisign.key`. rsign2 0.7 needs `-E` for the Ed25519 key that MAX verifies. Keep an offline backup and store the password separately.
+- For a future rotation, generate a fresh key in an empty offline directory with `minisign -G -p max.pub -s max.key`. Keep an offline backup and store the password separately.
 - For a planned rotation, put the new public key in `RELEASE_PUBLIC_KEY` and sign the transition release's manifest with the old key. Existing copies verify the old signature, then the updated copy trusts the new key. Ship a transition on each platform that uses the old key before signing its later releases with the new key. To publish a transition, use the local steps and verify with the old public key.
 - If the key is lost or compromised, users must install a fixed version by hand from the release page.
 

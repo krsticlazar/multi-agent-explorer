@@ -95,23 +95,31 @@ jobs:
           fi
 
           if [[ $tag == linux-v* ]]; then
+            platform=Linux
             binary="max-${tag#linux-v}-linux-x86_64"
             assets=("$binary" "$binary.tar.gz")
             latest=--latest=false
           else
+            platform=Windows
             assets=("max-${tag#v}-windows-x86_64.exe")
             latest=--latest=true
           fi
-          sudo apt-get update && sudo apt-get install --yes minisign
+          # Older distribution packages cannot verify SLH-DSA.
+          archive="$RUNNER_TEMP/minisign-2.0.1-linux.tar.gz"
+          curl -fsSL https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-linux.tar.gz -o "$archive"
+          echo "a6e6f0eb5affcd13b730fcd04acc0537c9260ef03eee0b510af2c35255c4273d  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" minisign-linux/x86_64/minisign
+          minisign="$RUNNER_TEMP/minisign-linux/x86_64/minisign"
+          expected_comment="MAX ${tag#*v} $platform x86-64 $(git rev-parse HEAD)"
           public_key=$(sed -n 's/^pub const RELEASE_PUBLIC_KEY: &str = "\(.*\)";$/\1/p' src/update/mod.rs)
           for asset in "${assets[@]}" SHA256SUMS.txt SHA256SUMS.txt.minisig; do
             gh release download "$tag" --dir dist --pattern "$asset"
           done
           (
             cd dist
-            minisign -Vm SHA256SUMS.txt -P "$public_key"
-            if [[ $(sed -n '2p' SHA256SUMS.txt.minisig) != RU* ]]; then
-              echo "::error::MAX requires a prehashed minisign signature"
+            comment=$("$minisign" -Vm SHA256SUMS.txt -H -Q -P "$public_key" -x SHA256SUMS.txt.minisig)
+            if [[ $comment != "$expected_comment" ]]; then
+              echo "::error::Unexpected signed release comment"
               exit 1
             fi
             sha256sum -b -- "${assets[@]}" | diff --strip-trailing-cr SHA256SUMS.txt -
