@@ -23,7 +23,9 @@ Use [minisign 2.x](https://github.com/jedisct1/minisign/releases/tag/2.0.1) on b
 
 MAX trusts the SLH-DSA-SHA2-128s key (`SL`, ID `E172CA286995B3A9`) in `RELEASE_PUBLIC_KEY` in `src/update/mod.rs`. The previous private key was lost. **Windows v0.1.4 through v0.1.7 cannot verify signatures made with the new key.** Close MAX and replace the exe manually once with v0.1.8 or later. You can then use **Update & restart** again.
 
-Keep the password-protected key outside the checkout at `%USERPROFILE%\.minisign\max.key` on Windows and `~/.minisign/max.key` on Linux. The [Windows handoff](HANDOFF-WINDOWS.md) covers PowerShell signing and transfer. For Bash or Git Bash, run the following in each candidate directory of the clean, tested release checkout. Set `platform` to `Windows` or `Linux` and enter the password interactively.
+Keep the password-protected key outside the checkout at `%USERPROFILE%\.minisign\max.key` on Windows and `~/.minisign/max.key` on Linux. Keep an offline backup of `max.key` and store its password separately.
+
+The [Windows handoff](HANDOFF-WINDOWS.md) covers PowerShell signing and transfer. For Bash or Git Bash, run the following in each candidate directory of the clean, tested release checkout. Set `platform` to `Windows` or `Linux` and enter the password interactively.
 
 ```sh
 (

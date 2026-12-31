@@ -10,7 +10,7 @@ sysinfo = "0.40"
 rfd = "0.18"
 # Codex compresses older session files to .jsonl.zst. The C library: ruzstd took 3x as long.
 zstd = { version = "0.14", default-features = false }
-# Self-update verification: SHA256SUMS.txt hashes and its minisign (Ed25519) signature.
+# Self-update verification: SHA256SUMS.txt hashes and its minisign (SLH-DSA-SHA2-128s) signature.
 sha2 = "0.11"
 minisign-verify = "0.3"
 
